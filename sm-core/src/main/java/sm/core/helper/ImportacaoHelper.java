@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import sm.core.data.JogadorData;
@@ -51,6 +52,9 @@ public class ImportacaoHelper {
 	private final DBUtils dbUtils;
 	private final JogadorHelper jogadorHelper;
 	private final StaffHelper staffHelper;
+
+	@Autowired
+	private LoginHelper loginHelper;
 
 	public ImportacaoHelper(DBUtils dbUtils, JogadorHelper jogadorHelper, StaffHelper staffHelper) {
 		this.dbUtils = dbUtils;
@@ -410,7 +414,12 @@ public class ImportacaoHelper {
 			preparedStatement.setInt(4, ctx.idEquipa);
 			preparedStatement.setInt(5, parmIdPessoa);
 		}
-		return preparedStatement.executeUpdate() > 0;
+		boolean inseriu = preparedStatement.executeUpdate() > 0;
+		if (inseriu && !ctx.isJogador()) {
+			// conta ligada ao staff: equipas e perfil do plantel, na mesma transacao (Q10)
+			loginHelper.recalculaContaStaff(conn, parmIdPessoa);
+		}
+		return inseriu;
 	}
 
 	// ==================== pedido e linhas ====================

@@ -3,7 +3,8 @@ package sm.core.data;
 /**
  * Estado do acesso de um jogador (PUT /sm/getAcessoAtleta/{idJogador}/{parmTenantId}).
  * estado: SEM_CONTA, PENDENTE, ATIVA, DESATIVADA ou AGUARDA_PASSWORD.
- * O code so e preenchido em PENDENTE.
+ * O code so e preenchido em PENDENTE. Tambem usado para o acesso de um elemento do
+ * staff (getAcessoStaff), com idStaff, perfil e temContaAtleta.
  */
 public class AcessoAtletaData {
 
@@ -13,6 +14,9 @@ public class AcessoAtletaData {
 	private String email;
 	private String code;
 	private Integer idJogador;
+	private Integer idStaff;
+	private String perfil;
+	private Boolean temContaAtleta;
 
 	public AcessoAtletaData() {
 	}
@@ -71,6 +75,30 @@ public class AcessoAtletaData {
 
 	public void setIdJogador(Integer idJogador) {
 		this.idJogador = idJogador;
+	}
+
+	public Integer getIdStaff() {
+		return idStaff;
+	}
+
+	public void setIdStaff(Integer idStaff) {
+		this.idStaff = idStaff;
+	}
+
+	public String getPerfil() {
+		return perfil;
+	}
+
+	public void setPerfil(String perfil) {
+		this.perfil = perfil;
+	}
+
+	public Boolean getTemContaAtleta() {
+		return temContaAtleta;
+	}
+
+	public void setTemContaAtleta(Boolean temContaAtleta) {
+		this.temContaAtleta = temContaAtleta;
 	}
 
 }

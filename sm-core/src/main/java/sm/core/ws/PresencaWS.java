@@ -20,9 +20,13 @@ import sm.core.data.PresencaData;
 import sm.core.data.UtilizadorData;
 import jakarta.servlet.http.HttpServletRequest;
 import sm.core.helper.AutorizacaoHelper;
+import sm.core.helper.DashboardHelper;
 import sm.core.helper.LoginHelper;
+import sm.core.helper.PermissaoHelper;
 import sm.core.helper.PresencaHelper;
+import sm.core.security.AcessoNegadoException;
 import sm.core.security.Identidade;
+import sm.core.security.PedidoInvalidoException;
 import sm.core.security.TipoRecurso;
 
 @RestController
@@ -41,6 +45,17 @@ public class PresencaWS {
 	@Autowired
 	private AutorizacaoHelper autorizacaoHelper;
 
+	@Autowired
+	private PermissaoHelper permissaoHelper;
+
+	@Autowired
+	private DashboardHelper dashboardHelper;
+
+	/** Q10/D-J: sem identidade, como hoje (nao limpa). */
+	private boolean podeClassificar(Identidade parmIdentidade) {
+		return parmIdentidade == null || permissaoHelper.tem(parmIdentidade, PermissaoHelper.VER_PERFORMANCE);
+	}
+
 	@PutMapping("/presenca/{parmTenantId}")
 	public String createPresenca(@RequestBody PresencaData presencaData, @PathVariable String parmTenantId,
 			HttpServletRequest request) {
@@ -53,6 +68,7 @@ public class PresencaWS {
 		log.info("PresencaWS | createPresenca | Dia:" + presencaData.getData());
 
 	
+		PresencaHelper.limpaClassificacoes(podeClassificar(Identidade.de(request)), presencaData); // Q10
 		resultado = presencaHelper.createPresenca(presencaData, parmTenantId);
 
 		ObjectMapper mapper = new ObjectMapper();
@@ -84,7 +100,9 @@ public class PresencaWS {
 		log.info("PresencaWS | updatePresenca | IdPresenca:" + presencaData.getId());
 
 		
-		resultado = presencaHelper.updatePresenca(presencaData, Integer.parseInt(idUtilizador));
+		Identidade identidade = Identidade.de(request);
+		resultado = presencaHelper.updatePresenca(presencaData, Integer.parseInt(idUtilizador),
+				!podeClassificar(identidade));
 
 		ObjectMapper mapper = new ObjectMapper();
 
@@ -230,6 +248,29 @@ public class PresencaWS {
 
 	}
 
+	/**
+	 * dashboard-treinos (E1): sempre com identidade, tenant e equipa do tenant (Q15); a permissao
+	 * GERIR_PRESENCAS vem do interceptor. STAFF e ATLETA: 403.
+	 */
+	@PutMapping("/dashboard/resumoTreinos/{tenantId}/{idEquipa}/{periodo}")
+	@ResponseBody
+	public String resumoTreinos(@PathVariable String tenantId, @PathVariable String idEquipa,
+			@PathVariable String periodo, HttpServletRequest request) {
+		Identidade identidade = autorizacaoHelper.exigeIdentidade(request, MicroCicloWS.numero(tenantId, "Tenant"));
+		if (identidade.isStaff() || identidade.isAtleta()) {
+			throw new AcessoNegadoException();
+		}
+		int equipa = MicroCicloWS.numero(idEquipa, "Equipa");
+		if (!autorizacaoHelper.pertenceAoTenant(TipoRecurso.EQUIPA, equipa, identidade.getTenantId())) {
+			throw new AcessoNegadoException();
+		}
+		if (!DashboardHelper.PERIODOS.contains(periodo)) {
+			throw new PedidoInvalidoException("Período inválido.");
+		}
+		log.info("PresencaWS | dashboard/resumoTreinos | idEquipa:{} periodo:{}", equipa, periodo);
+		return MicroCicloWS.json(dashboardHelper.resumoTreinos(identidade, equipa, periodo), "dashboard/resumoTreinos");
+	}
+
 	@PutMapping("/getPresencaByDatas/{datas}")
 	@ResponseBody
 	public String getPresencasbyDatasID(@PathVariable String datas) {
@@ -357,6 +398,12 @@ public class PresencaWS {
 	public String eliminarPresenca(@PathVariable String parms, HttpServletRequest request) {
 
 		// parms = idPresenca_idUtilizador_tenantId
+
+		// D-D: com identidade, so o ADMIN (403 em qualquer authorization-mode)
+		Identidade identidadePedido = Identidade.de(request);
+		if (identidadePedido != null && !identidadePedido.isAdmin()) {
+			throw new AcessoNegadoException();
+		}
 
 		boolean resultado = false;
 

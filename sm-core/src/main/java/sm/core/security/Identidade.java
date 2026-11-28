@@ -4,7 +4,8 @@ import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * Identidade do pedido, lida do token (v2): utilizador, tenant, perfil e,
- * para o perfil ATLETA, o jogador ligado a conta.
+ * para o perfil ATLETA, o jogador ligado a conta. O perfil STAFF (conta criada
+ * por convite de staff) so tem acesso as rotas marcadas com {@code paraStaff()}.
  */
 public final class Identidade {
 
@@ -15,6 +16,7 @@ public final class Identidade {
     public static final String PERFIL_ATLETA = "ATLETA";
     public static final String PERFIL_UTILIZADOR = "UTILIZADOR";
     public static final String PERFIL_TREINADOR = "TREINADOR";
+    public static final String PERFIL_STAFF = "STAFF";
 
     private final int idUtilizador;
     private final String user;
@@ -67,5 +69,9 @@ public final class Identidade {
 
     public boolean isTreinador() {
         return PERFIL_TREINADOR.equals(perfil);
+    }
+
+    public boolean isStaff() {
+        return PERFIL_STAFF.equals(perfil);
     }
 }

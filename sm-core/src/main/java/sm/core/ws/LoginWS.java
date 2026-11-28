@@ -21,12 +21,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import sm.core.data.AcessoAtletaData;
 import sm.core.data.ConviteAtletaData;
+import sm.core.data.ConviteStaffData;
 import sm.core.data.EscalaoData;
 import sm.core.data.HistoricoLoginData;
 import sm.core.data.LoginData;
 import sm.core.data.TokenData;
 import sm.core.data.UtilizadorData;
 import sm.core.data.UtilizadorParaAtivarData;
+import sm.core.helper.AutorizacaoHelper;
 import sm.core.helper.LoginHelper;
 import sm.core.security.AcessoNegadoException;
 import sm.core.security.ConflitoException;
@@ -45,6 +47,9 @@ public class LoginWS {
 	@Autowired
 	private LoginHelper loginHelper;
 
+	@Autowired
+	private AutorizacaoHelper autorizacaoHelper;
+
 	/** Perfis que o ADMIN pode criar por createUtilizador. */
 	private static final Set<String> PERFIS_STAFF = Set.of("ADMIN", "TREINADOR", "UTILIZADOR");
 
@@ -59,6 +64,11 @@ public class LoginWS {
 		
 		LoginData loginData = loginHelper.Dologin(loginRequest.getUser(), loginRequest.getPwd(),
 				loginRequest.getTenant_id());
+		if (loginData != null) {
+			// o user vem da BD, como no token
+			loginData.setSuperUtilizador(autorizacaoHelper.isSuperUtilizador(loginRequest.getTenant_id(),
+					loginData.getUser(), loginData.getPerfil()));
+		}
 
 		ObjectMapper mapper = new ObjectMapper();
 
@@ -601,6 +611,83 @@ public class LoginWS {
 		} catch (JsonProcessingException e) {
 			e.printStackTrace();
 			log.error("LoginWS | getAcessoAtletas | Error End");
+		}
+
+		return "";
+	}
+
+	/** ADMIN do tenant, em qualquer modo (alem da regra admin da matriz). */
+	private void exigeAdmin(HttpServletRequest parmRequest, int parmTenantId) {
+		if (!autorizacaoHelper.exigeIdentidade(parmRequest, parmTenantId).isAdmin()) {
+			throw new AcessoNegadoException();
+		}
+	}
+
+	@PutMapping("/convidarStaff/{parmTenantId}")
+	@ResponseBody
+	public String convidarStaff(@PathVariable String parmTenantId, @RequestBody ConviteStaffData parmConvite,
+			HttpServletRequest request) {
+		log.info("LoginWS | convidarStaff | Start");
+		log.info("LoginWS | convidarStaff | idStaff:" + parmConvite.getIdStaff());
+
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		String codigo = loginHelper.convidarStaff(parmConvite, tenantId);
+
+		ObjectMapper mapper = new ObjectMapper();
+
+		try {
+			log.info("LoginWS | convidarStaff | End");
+			return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(codigo);
+		} catch (JsonProcessingException e) {
+			e.printStackTrace();
+			log.error("LoginWS | convidarStaff | Error End");
+		}
+
+		return "";
+	}
+
+	@PutMapping("/getAcessoStaff/{idStaff}/{parmTenantId}")
+	@ResponseBody
+	public String getAcessoStaff(@PathVariable String idStaff, @PathVariable String parmTenantId,
+			HttpServletRequest request) {
+		log.info("LoginWS | getAcessoStaff | Start");
+		log.info("LoginWS | getAcessoStaff | idStaff:" + idStaff);
+
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		AcessoAtletaData acesso = loginHelper.getAcessoStaff(Integer.parseInt(idStaff), tenantId);
+
+		ObjectMapper mapper = new ObjectMapper();
+
+		try {
+			log.info("LoginWS | getAcessoStaff | End");
+			return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(acesso);
+		} catch (JsonProcessingException e) {
+			e.printStackTrace();
+			log.error("LoginWS | getAcessoStaff | Error End");
+		}
+
+		return "";
+	}
+
+	@PutMapping("/getAcessoStaffs/{parmTenantId}")
+	@ResponseBody
+	public String getAcessoStaffs(@PathVariable String parmTenantId, HttpServletRequest request) {
+		log.info("LoginWS | getAcessoStaffs | Start");
+
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		ArrayList<AcessoAtletaData> acessos = loginHelper.getAcessoStaffs(tenantId);
+
+		ObjectMapper mapper = new ObjectMapper();
+
+		try {
+			log.info("LoginWS | getAcessoStaffs | End");
+			return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(acessos);
+		} catch (JsonProcessingException e) {
+			e.printStackTrace();
+			log.error("LoginWS | getAcessoStaffs | Error End");
 		}
 
 		return "";

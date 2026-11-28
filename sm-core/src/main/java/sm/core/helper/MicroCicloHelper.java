@@ -44,6 +44,7 @@ import sm.core.data.PedidoMicroCicloData;
 import sm.core.data.PresencaData;
 import sm.core.data.PresencaJogadorData;
 import sm.core.data.PresencaStaffData;
+import sm.core.data.ProximoTreinoData;
 import sm.core.data.ResultadoCopiaTreinoData;
 import sm.core.data.SemanaMicroCicloData;
 import sm.core.data.TreinoAtletaData;
@@ -128,6 +129,9 @@ public class MicroCicloHelper {
 
 	@Autowired
 	private PresencaHelper presencaHelper;
+
+	@Autowired
+	private PermissaoHelper permissaoHelper;
 
 	public MicroCicloHelper(DBUtils dbUtils) {
 		this.dbUtils = dbUtils;
@@ -636,12 +640,15 @@ public class MicroCicloHelper {
 		return QUALIDADE_TREINADOR.equals(parmQualidade) ? TEXTO_TREINADOR : TEXTO_ADMINISTRADOR;
 	}
 
-	/** Q23: ADMIN; TREINADOR so da equipa; UTILIZADOR (e perfil nulo) sim. */
+	/** Q23: ADMIN; TREINADOR e STAFF so da equipa; UTILIZADOR (e perfil nulo) sim. */
 	static boolean podeMarcarPresenca(Identidade parmIdentidade, int parmIdEquipa, Set<Integer> parmEquipas) {
 		if (parmIdentidade.isAtleta()) {
 			return false;
 		}
-		return !parmIdentidade.isTreinador() || parmEquipas.contains(parmIdEquipa);
+		if (parmIdentidade.isTreinador() || parmIdentidade.isStaff()) {
+			return parmEquipas.contains(parmIdEquipa);
+		}
+		return true;
 	}
 
 	/** D4: convocados efetivos do treino (sem os retirados nem os inativos). */
@@ -1259,6 +1266,18 @@ public class MicroCicloHelper {
 			ResultSet rsLocais = psLocais.executeQuery();
 			while (rsLocais.next()) {
 				semana.getLocais().add(rsLocais.getString(1));
+			}
+			// Q3: o STAFF so ve as suas equipas (filtro no fim: os avisos usam a semana toda; D-G: sem eventos de grupo)
+			if (parmIdentidade.isStaff()) {
+				Set<Integer> equipas = equipasDoUtilizador(conn, parmIdentidade.getIdUtilizador());
+				semana.getTreinos().removeIf(t -> !equipas.contains(t.getIdEquipa()));
+				semana.getJogos().removeIf(j -> !equipas.contains(j.getIdEquipa()));
+				semana.getForaDoPlano().removeIf(f -> !equipas.contains(f.get("idEquipa")));
+				semana.getEquipasSemTreinador().clear();
+			}
+			// Q9: sem VER_JOGOS, a semana vem sem jogos
+			if (!permissaoHelper.tem(parmIdentidade, PermissaoHelper.VER_JOGOS)) {
+				semana.getJogos().clear();
 			}
 			return semana;
 		});
@@ -3712,7 +3731,7 @@ public class MicroCicloHelper {
 			List<TreinoConvocadoData> convocatoria = participantes(convocatoriaEfetiva(conn, t), indisponiveis);
 			// v8 (R236, Y10): resposta de cada convocado, so nas sessoes Aprovadas; a data nao vai ao treinador de outra equipa
 			boolean comRespostas = !t.evento() && APROVADO.equals(t.estadoBD) && PUBLICADO.equals(t.mcEstado); // v9 (R246)
-			boolean comDatas = !(parmIdentidade.isTreinador() && !parmIdentidade.isAdmin()
+			boolean comDatas = !((parmIdentidade.isTreinador() || parmIdentidade.isStaff()) && !parmIdentidade.isAdmin()
 					&& !equipas.contains(t.d.getIdEquipa()));
 			Map<Integer, Confirmacao> confirmacoes = new HashMap<>();
 			Set<Integer> contas = new HashSet<>();
@@ -3810,7 +3829,8 @@ public class MicroCicloHelper {
 			detalhe.setPodeAprovar(t.d.isPodeAprovar());
 			detalhe.setPodeAjustar(!t.evento() && agir && !fechado && !passou);
 			detalhe.setPodeMarcarPresenca(!t.evento() && APROVADO.equals(t.estadoBD) && !t.realizado() && passou
-					&& podeMarcarPresenca(parmIdentidade, t.d.getIdEquipa(), equipas));
+					&& podeMarcarPresenca(parmIdentidade, t.d.getIdEquipa(), equipas)
+					&& permissaoHelper.tem(parmIdentidade, PermissaoHelper.GERIR_PRESENCAS));
 			detalhe.setPodeEditar(parmIdentidade.isAdmin() && !fechado && !passou && !CANCELADO.equals(t.mcEstado)
 					&& !semanaTerminou(t.dataInicio));
 			// v7 (R192): os excluidos de cada fisico (so convocados efetivos) e se ainda se podem mudar
@@ -4444,6 +4464,43 @@ public class MicroCicloHelper {
 		});
 	}
 
+	/** dashboard-treinos (E2): treinos da equipa de hoje a hoje + 7 (os filtros de getTreinosEquipaDia), sem motivos. */
+	public List<ProximoTreinoData> getProximosTreinos(Identidade parmIdentidade, int parmIdEquipa) {
+		int tenant = parmIdentidade.getTenantId();
+		if (!autorizacaoHelper.pertenceAoTenant(sm.core.security.TipoRecurso.EQUIPA, parmIdEquipa, tenant)) {
+			throw new AcessoNegadoException();
+		}
+		int hoje = hoje();
+		return leitura("getProximosTreinos", conn -> {
+			List<ProximoTreinoData> lista = new ArrayList<>();
+			try (PreparedStatement ps = conn.prepareStatement("select t.id, t.`data`, t.hora_inicio, t.hora_fim, t.tipo, "
+					+ "t.tipo_descricao, t.local_treino, t.estado from treino t "
+					+ "inner join micro_ciclo m on m.id = t.id_micro_ciclo where m.tenant_id = ? and t.id_equipa = ? "
+					+ "and t.`data` between ? and ? and t.estado in ('APROVADO', 'PENDENTE') and m.estado = 'PUBLICADO' "
+					+ "and t.id_treino_principal is null order by t.`data`, t.hora_inicio, t.id")) {
+				ps.setInt(1, tenant);
+				ps.setInt(2, parmIdEquipa);
+				ps.setInt(3, hoje);
+				ps.setInt(4, somaDias(hoje, 7));
+				try (ResultSet rs = ps.executeQuery()) {
+					while (rs.next()) {
+						ProximoTreinoData t = new ProximoTreinoData();
+						t.setId(rs.getInt("id"));
+						t.setData(rs.getInt("data"));
+						t.setHoraInicio(rs.getString("hora_inicio"));
+						t.setHoraFim(rs.getString("hora_fim"));
+						t.setTipo(rs.getString("tipo"));
+						t.setTipoDescricao(rs.getString("tipo_descricao"));
+						t.setLocal(rs.getString("local_treino"));
+						t.setEstado(rs.getString("estado"));
+						lista.add(t);
+					}
+				}
+			}
+			return lista;
+		});
+	}
+
 	/** Q23, Q40: permissoes e estado para marcar a presenca do treino. */
 	private static void verificaMarcacao(Connection conn, Identidade parmIdentidade, Treino t) throws SQLException {
 		if (t.evento()) {
@@ -4665,6 +4722,8 @@ public class MicroCicloHelper {
 				parmPresenca.setStaffPresenca(new ArrayList<>());
 			}
 			validaCorpoPresenca(conn, parmPresenca, tenant);
+			PresencaHelper.limpaClassificacoes(permissaoHelper.tem(parmIdentidade, PermissaoHelper.VER_PERFORMANCE),
+					parmPresenca); // Q10
 			int id = presencaHelper.inserePresenca(conn, parmPresenca);
 			ligaTreino(conn, t.d.getId(), id);
 			historico(conn, t.d.getIdMicroCiclo(), t.d.getId(), parmIdentidade.getIdUtilizador(),

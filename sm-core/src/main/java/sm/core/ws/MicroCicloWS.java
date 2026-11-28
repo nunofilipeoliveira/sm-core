@@ -306,6 +306,19 @@ public class MicroCicloWS {
 				"getTreinosEquipaDia");
 	}
 
+	/** dashboard-treinos (E2): ADMIN, TREINADOR e UTILIZADOR; STAFF e ATLETA: 403. */
+	@PutMapping("/getProximosTreinos/{tenantId}/{idEquipa}")
+	@ResponseBody
+	public String getProximosTreinos(@PathVariable String tenantId, @PathVariable String idEquipa,
+			HttpServletRequest request) {
+		Identidade identidade = semAtleta(exige(request, tenantId));
+		if (identidade.isStaff()) {
+			throw new AcessoNegadoException();
+		}
+		log.info("MicroCicloWS | getProximosTreinos | idEquipa:{}", idEquipa);
+		return json(microCicloHelper.getProximosTreinos(identidade, numero(idEquipa, "Equipa")), "getProximosTreinos");
+	}
+
 	@PutMapping("/getPresencaTreino/{tenantId}/{idTreino}")
 	@ResponseBody
 	public String getPresencaTreino(@PathVariable String tenantId, @PathVariable String idTreino,

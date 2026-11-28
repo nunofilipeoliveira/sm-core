@@ -514,7 +514,7 @@ public class PresencaHelper {
 	 * Utilizado quando a configuração da equipa não permite o registo de
 	 * classificações (performance_config.permitir_registo = 0).
 	 */
-	private void limparClassificacoes(PresencaData parmPresencaData) {
+	private static void limparClassificacoes(PresencaData parmPresencaData) {
 		if (parmPresencaData.getJogadoresPresenca() == null) {
 			return;
 		}
@@ -523,15 +523,39 @@ public class PresencaHelper {
 		}
 	}
 
-	public boolean updatePresenca(PresencaData parmPresencaData, Integer parmIdUtilizador) {
+	/** Q10: quem nao tem VER_PERFORMANCE nao regista classificacoes (limpa quando o primeiro parametro e false). */
+	public static void limpaClassificacoes(boolean parmPodeClassificar, PresencaData parmPresencaData) {
+		if (!parmPodeClassificar) {
+			limparClassificacoes(parmPresencaData);
+		}
+	}
 
-		// Configuração de performance: se a equipa não permite o registo de
-		// classificações, as classificações recebidas são ignoradas.
+	/**
+	 * @param parmMantemClassificacoes quem nao tem VER_PERFORMANCE (Q10): cada jogador fica com a
+	 *                                 classificacao gravada (os jogadores novos ficam sem classificacao)
+	 */
+	public boolean updatePresenca(PresencaData parmPresencaData, Integer parmIdUtilizador,
+			boolean parmMantemClassificacoes) {
+
+		PresencaData oldPresenca = loadPresencasbyID(parmPresencaData.getId());
+		if (parmMantemClassificacoes && parmPresencaData.getJogadoresPresenca() != null) {
+			for (PresencaJogadorData jogador : parmPresencaData.getJogadoresPresenca()) {
+				Integer gravada = null;
+				if (oldPresenca != null && oldPresenca.getJogadoresPresenca() != null) {
+					for (PresencaJogadorData antigo : oldPresenca.getJogadoresPresenca()) {
+						if (antigo.getId_jogador() == jogador.getId_jogador()) {
+							gravada = antigo.getClassificacao();
+						}
+					}
+				}
+				jogador.setClassificacao(gravada);
+			}
+		}
+		// D-H: depois de repor as gravadas. Configuração de performance: se a equipa não
+		// permite o registo de classificações, as classificações recebidas são ignoradas.
 		if (!performanceHelper.permiteRegistoClassificacao(parmPresencaData.getId_escalao())) {
 			limparClassificacoes(parmPresencaData);
 		}
-
-		PresencaData oldPresenca = loadPresencasbyID(parmPresencaData.getId());
 		Connection conn = null;
 
 		try {

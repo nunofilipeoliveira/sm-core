@@ -42,6 +42,7 @@ import sm.core.data.PresencaStaffData;
 import sm.core.helper.AutorizacaoHelper;
 import sm.core.helper.EquipaHelper;
 import sm.core.helper.JogadorHelper;
+import sm.core.helper.LoginHelper;
 import sm.core.helper.StaffHelper;
 import sm.core.security.AcessoNegadoException;
 import sm.core.security.Identidade;
@@ -56,6 +57,9 @@ public class EquipaWS {
 
 	@Autowired
 	private EquipaHelper equipaHelper;
+
+	@Autowired
+	private LoginHelper loginHelper;
 
 	@Autowired
 	private JogadorHelper jogadorHelper;
@@ -299,6 +303,10 @@ public class EquipaWS {
 
 		
 		sucesso = equipaHelper.setEpocaAtual(Integer.valueOf(idepoca), Integer.valueOf(tenant_id));
+		if (Boolean.TRUE.equals(sucesso)) {
+			// contas ligadas a staff: equipas e perfil da nova epoca (falhas ficam so no log)
+			loginHelper.recalculaContasStaff(Integer.valueOf(tenant_id));
+		}
 
 		ObjectMapper mapper = new ObjectMapper();
 
@@ -549,6 +557,10 @@ public class EquipaWS {
 
 		
 		resultado = equipaHelper.addStaffEquipa(Integer.parseInt(idEquipa), staffData);
+		if (resultado) {
+			// conta ligada ao staff: equipas e perfil do plantel (falhas ficam so no log)
+			loginHelper.recalculaContaStaff(staffData.getId());
+		}
 
 		ObjectMapper mapper = new ObjectMapper();
 		try {
@@ -672,6 +684,10 @@ public class EquipaWS {
 
 		
 		resultado = equipaHelper.removeStaffEquipa(Integer.parseInt(idEquipa), staffData);
+		if (resultado) {
+			// conta ligada ao staff: equipas e perfil do plantel (falhas ficam so no log)
+			loginHelper.recalculaContaStaff(staffData.getId());
+		}
 
 		ObjectMapper mapper = new ObjectMapper();
 		try {

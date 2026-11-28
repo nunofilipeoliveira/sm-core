@@ -6,10 +6,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.HtmlUtils;
 
@@ -17,6 +20,7 @@ import sm.core.config.Auth;
 import sm.core.config.SecurityProperties;
 import sm.core.data.AcessoAtletaData;
 import sm.core.data.ConviteAtletaData;
+import sm.core.data.ConviteStaffData;
 import sm.core.data.EscalaoData;
 import sm.core.data.HistoricoLoginData;
 import sm.core.data.LoginData;
@@ -26,6 +30,7 @@ import sm.core.security.AcessoNegadoException;
 import sm.core.security.ConflitoException;
 import sm.core.security.Identidade;
 import sm.core.security.PedidoInvalidoException;
+import sm.core.utils.EmailConviteTemplate;
 import sm.core.utils.EmailService;
 import sm.core.utils.PasswordUtils;
 import sm.core.utils.TenantProperties;
@@ -77,8 +82,39 @@ public class LoginHelper {
 		return auth.isEnabled() && auth.isEnforce() && auth.isAuthorizationEnforce();
 	}
 
+	/**
+	 * Ponto unico (D-B) que decide se o tenant aceita contas STAFF (convite que da STAFF,
+	 * ativacao e login). Exige a autenticacao ativa e em ENFORCE: sem token obrigatorio a
+	 * restricao do STAFF contornava-se tirando o token. As recusas do STAFF aplicam-se
+	 * sempre, por isso nao se exige {@code authorization-mode=ENFORCE}.
+	 */
+	public boolean aceitaStaff(int parmTenantId) {
+		Auth auth = securityProperties.getAuth();
+		return auth.isEnabled() && auth.isEnforce();
+	}
+
 	private static boolean isPerfilAtleta(String parmPerfil) {
-		return parmPerfil != null && Identidade.PERFIL_ATLETA.equalsIgnoreCase(parmPerfil.trim());
+		return isPerfil(parmPerfil, Identidade.PERFIL_ATLETA);
+	}
+
+	private static boolean isPerfil(String parmPerfil, String parmEsperado) {
+		return parmPerfil != null && parmEsperado.equalsIgnoreCase(parmPerfil.trim());
+	}
+
+	/**
+	 * Conta ligada a uma ficha de staff (id_staff): exceto ADMIN (D-A) e ATLETA, a ficha tem
+	 * de estar ativa e ser do tenant. Uma conta STAFF tem de estar ligada e o tenant tem de
+	 * aceitar staff.
+	 */
+	private boolean isContaStaffValida(String parmPerfil, Integer parmIdStaff, String parmStaffEstado,
+			int parmStaffTenant, int parmTenantId) {
+		if (isPerfil(parmPerfil, Identidade.PERFIL_STAFF) && (parmIdStaff == null || !aceitaStaff(parmTenantId))) {
+			return false;
+		}
+		if (parmIdStaff != null && !isPerfil(parmPerfil, Identidade.PERFIL_ADMIN) && !isPerfilAtleta(parmPerfil)) {
+			return "1".equals(parmStaffEstado) && parmStaffTenant == parmTenantId;
+		}
+		return true;
 	}
 
 	/** Jogador ligado a conta ATLETA: existe, esta ativo, e do tenant da conta e o tenant aceita atletas. */
@@ -98,8 +134,10 @@ public class LoginHelper {
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn.prepareStatement(
 					"select uti.id, uti.user, uti.password, uti.nome, uti.perfil, uti.id_jogador,\r\n"
-							+ "j.estado jogador_estado, j.tenant_id jogador_tenant_id from utilizadores uti\r\n"
+							+ "j.estado jogador_estado, j.tenant_id jogador_tenant_id,\r\n"
+							+ "uti.id_staff, s.estado staff_estado, s.tenant_id staff_tenant_id from utilizadores uti\r\n"
 							+ "left join jogador j on j.id=uti.id_jogador\r\n"
+							+ "left join staff s on s.id=uti.id_staff\r\n"
 							+ "where uti.estado='1' and uti.user=? and uti.tenant_id=?");
 
 			preparedStatement.setString(1, parmUser);
@@ -136,6 +174,13 @@ public class LoginHelper {
 				}
 				loginData.setIdJogador(idJogador);
 			} else {
+				if (!isContaStaffValida(loginData.getPerfil(), getInteger(rs, "id_staff"), rs.getString("staff_estado"),
+						rs.getInt("staff_tenant_id"), parmTenant_id)) {
+					// mesma resposta que credenciais erradas (R7)
+					log.info("Dologin | Conta de staff sem acesso (ficha inativa, de outro tenant ou tenant sem staff): "
+							+ parmUser);
+					return null;
+				}
 				PreparedStatement psEscaloes = conn.prepareStatement(
 						"select ee.id idescalao_epoca, ee.nome desctivoescalao from utilizadores_escalao ue\r\n"
 								+ "inner join escalao_epoca ee on ue.id_escalao_epoca=ee.id \r\n"
@@ -188,6 +233,7 @@ public class LoginHelper {
 	/**
 	 * Recarrega da BD a identidade de um utilizador ativo (para o extendSession).
 	 * Para ATLETA exige tambem o jogador ativo, do mesmo tenant, e o tenant a aceitar atletas.
+	 * Para contas ligadas a uma ficha de staff, as regras de {@link #isContaStaffValida}.
 	 *
 	 * @return a identidade atualizada, ou {@code null} se a sessao nao puder ser renovada
 	 */
@@ -196,8 +242,10 @@ public class LoginHelper {
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn.prepareStatement(
 					"select uti.id, uti.user, uti.tenant_id, uti.perfil, uti.id_jogador,\r\n"
-							+ "j.estado jogador_estado, j.tenant_id jogador_tenant_id from utilizadores uti\r\n"
+							+ "j.estado jogador_estado, j.tenant_id jogador_tenant_id,\r\n"
+							+ "uti.id_staff, s.estado staff_estado, s.tenant_id staff_tenant_id from utilizadores uti\r\n"
 							+ "left join jogador j on j.id=uti.id_jogador\r\n"
+							+ "left join staff s on s.id=uti.id_staff\r\n"
 							+ "where uti.estado='1' and uti.id=?");
 			preparedStatement.setInt(1, parmIdUtilizador);
 			ResultSet rs = preparedStatement.executeQuery();
@@ -215,6 +263,9 @@ public class LoginHelper {
 						tenantId)) {
 					return null;
 				}
+			} else if (!isContaStaffValida(perfil, getInteger(rs, "id_staff"), rs.getString("staff_estado"),
+					rs.getInt("staff_tenant_id"), tenantId)) {
+				return null;
 			}
 			return new Identidade(rs.getInt("id"), rs.getString("user"), tenantId, perfil, idJogador);
 
@@ -248,6 +299,7 @@ public class LoginHelper {
 						rs.getString("perfil"), rs.getString("code"));
 				utilizadorParaAtivarData.setTenant_id(rs.getInt("tenant_id"));
 				utilizadorParaAtivarData.setId_jogador(getInteger(rs, "id_jogador"));
+				utilizadorParaAtivarData.setId_staff(getInteger(rs, "id_staff"));
 			}
 
 			return utilizadorParaAtivarData;
@@ -283,21 +335,53 @@ public class LoginHelper {
 
 		boolean atleta = isPerfilAtleta(pendente.getPerfil());
 		Integer idJogador = atleta ? pendente.getId_jogador() : null;
+		Integer idStaff = atleta ? null : pendente.getId_staff();
+		String perfil = pendente.getPerfil();
 		PreparedStatement preparedStatement = null;
 
 		try (Connection conn = dbUtils.getConnection()) {
 
 			// verifica se já existe e é apenas para ativar.
-			preparedStatement = conn
-					.prepareStatement("select id, id_jogador from utilizadores where user=? and tenant_id=?");
+			preparedStatement = conn.prepareStatement(
+					"select id, id_jogador, id_staff, perfil from utilizadores where user=? and tenant_id=?");
 			preparedStatement.setString(1, pendente.getUser());
 			preparedStatement.setInt(2, parmTenantID);
 			ResultSet rs = preparedStatement.executeQuery();
 			int idExistente = 0;
 			Integer idJogadorExistente = null;
+			Integer idStaffExistente = null;
+			String perfilExistente = null;
 			if (rs.next()) {
 				idExistente = rs.getInt("id");
 				idJogadorExistente = getInteger(rs, "id_jogador");
+				idStaffExistente = getInteger(rs, "id_staff");
+				perfilExistente = rs.getString("perfil");
+			}
+
+			// convite de staff: perfil e equipas calculados agora, nunca do pedido (R4);
+			// uma conta ADMIN ligada (pendente do resetPWD) nao depende da ficha (D-A)
+			if (idStaff != null && !(idExistente != 0 && isPerfil(perfilExistente, Identidade.PERFIL_ADMIN))) {
+				preparedStatement = conn.prepareStatement("select estado from staff where id=? and tenant_id=?");
+				preparedStatement.setInt(1, idStaff);
+				preparedStatement.setInt(2, parmTenantID);
+				rs = preparedStatement.executeQuery();
+				if (!rs.next() || !"1".equals(rs.getString("estado"))) {
+					log.info("createUtilizador | staff inativo ou de outro tenant: " + idStaff);
+					return false;
+				}
+				// no maximo uma conta por elemento do staff; a propria conta pode ser reativada (resetPWD)
+				preparedStatement = conn.prepareStatement("select id from utilizadores where id_staff=?");
+				preparedStatement.setInt(1, idStaff);
+				rs = preparedStatement.executeQuery();
+				if (rs.next() && rs.getInt("id") != idExistente) {
+					log.info("createUtilizador | staff ja tem outra conta: " + idStaff);
+					return false;
+				}
+				perfil = perfilCalculado(conn, idStaff, parmTenantID);
+				if (perfil == null || (Identidade.PERFIL_STAFF.equals(perfil) && !aceitaStaff(parmTenantID))) {
+					log.info("createUtilizador | staff sem equipa na epoca ativa ou tenant sem staff: " + idStaff);
+					return false;
+				}
 			}
 
 			if (atleta) {
@@ -322,16 +406,17 @@ public class LoginHelper {
 					return false;
 				}
 			}
-			// uma conta existente so e reativada se estiver ligada ao mesmo jogador (ou a nenhum)
-			if (idExistente != 0 && !java.util.Objects.equals(idJogadorExistente, idJogador)) {
-				log.info("createUtilizador | conta existente ligada a outro jogador: " + pendente.getUser());
+			// uma conta existente so e reativada se estiver ligada ao mesmo jogador e ao mesmo staff (ou a nenhum)
+			if (idExistente != 0 && (!java.util.Objects.equals(idJogadorExistente, idJogador)
+					|| !java.util.Objects.equals(idStaffExistente, idStaff))) {
+				log.info("createUtilizador | conta existente ligada a outro jogador ou staff: " + pendente.getUser());
 				return false;
 			}
 
 			if (idExistente == 0) {
 
 				ArrayList<Integer> escaloes = new ArrayList<>();
-				if (!atleta && pendente.getIdsescalao() != null) {
+				if (!atleta && idStaff == null && pendente.getIdsescalao() != null) {
 					for (String id : pendente.getIdsescalao().split(";")) {
 						if (!id.isBlank()) {
 							escaloes.add(Integer.parseInt(id.trim()));
@@ -340,16 +425,17 @@ public class LoginHelper {
 				}
 
 				preparedStatement = conn.prepareStatement(
-						"insert into utilizadores(nome, user, password, perfil, tenant_id, estado, email, id_jogador) values(?, ?, ?, ?, ?, 1, ?, ?)",
+						"insert into utilizadores(nome, user, password, perfil, tenant_id, estado, email, id_jogador, id_staff) values(?, ?, ?, ?, ?, 1, ?, ?, ?)",
 						PreparedStatement.RETURN_GENERATED_KEYS);
 
 				preparedStatement.setString(1, pendente.getNome());
 				preparedStatement.setString(2, pendente.getUser());
 				preparedStatement.setString(3, PasswordUtils.encodeIfNeeded(password));
-				preparedStatement.setString(4, pendente.getPerfil());
+				preparedStatement.setString(4, perfil);
 				preparedStatement.setInt(5, parmTenantID);
 				preparedStatement.setString(6, pendente.getEmail());
 				preparedStatement.setObject(7, idJogador, java.sql.Types.INTEGER);
+				preparedStatement.setObject(8, idStaff, java.sql.Types.INTEGER);
 				preparedStatement.executeUpdate();
 				rs = preparedStatement.getGeneratedKeys();
 
@@ -370,6 +456,10 @@ public class LoginHelper {
 			} else {
 				updatePWD(idExistente, password);
 				enableUser(idExistente);
+			}
+			if (idStaff != null) {
+				// equipas e perfil vem do plantel (nao toca em contas ADMIN, D-A)
+				recalculaContaStaff(conn, idStaff);
 			}
 
 			preparedStatement = conn
@@ -432,15 +522,15 @@ public class LoginHelper {
 
 		return inserirUtilizadorParaAtivar(parmUtilizadorData.getUser(), parmUtilizadorData.getIdsescalao(),
 				parmUtilizadorData.getNome(), parmUtilizadorData.getEmail(), parmUtilizadorData.getPerfil(),
-				parmTenantID, null);
+				parmTenantID, null, null);
 	}
 
 	private String inserirUtilizadorParaAtivar(String parmUser, String parmIdsEscalao, String parmNome,
-			String parmEmail, String parmPerfil, int parmTenantID, Integer parmIdJogador) {
+			String parmEmail, String parmPerfil, int parmTenantID, Integer parmIdJogador, Integer parmIdStaff) {
 
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn.prepareStatement(
-					"insert into utilizadores_ativar(user, estado, code, ids_escalao, nome, email, perfil, tenant_id, id_jogador) values(?, ?, ?, ?, ?, ?, ?, ?, ?)");
+					"insert into utilizadores_ativar(user, estado, code, ids_escalao, nome, email, perfil, tenant_id, id_jogador, id_staff) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
 			preparedStatement.setString(1, parmUser);
 			preparedStatement.setString(2, "0");
@@ -454,6 +544,7 @@ public class LoginHelper {
 			preparedStatement.setString(7, parmPerfil);
 			preparedStatement.setInt(8, parmTenantID);
 			preparedStatement.setObject(9, parmIdJogador, java.sql.Types.INTEGER);
+			preparedStatement.setObject(10, parmIdStaff, java.sql.Types.INTEGER);
 
 			preparedStatement.executeUpdate();
 
@@ -527,7 +618,7 @@ public class LoginHelper {
 		}
 
 		String code = inserirUtilizadorParaAtivar(user, "", nomeJogador, email, Identidade.PERFIL_ATLETA, parmTenantID,
-				parmConvite.getIdJogador());
+				parmConvite.getIdJogador(), null);
 		if (!code.isEmpty() && !enviarEmailConviteAtleta(email, nomeJogador, code, parmTenantID)) {
 			log.error("convidarAtleta | Erro ao enviar email de convite para " + email);
 		}
@@ -641,6 +732,308 @@ public class LoginHelper {
 	}
 
 	/**
+	 * Perfil de uma conta de staff a partir das funcoes nas equipas da epoca ativa do
+	 * tenant (Q2, Q14): TREINADOR se tiver Treinador ou T-adjunto numa equipa, STAFF nos
+	 * outros casos.
+	 *
+	 * @return o perfil, ou {@code null} se o elemento nao estiver em nenhuma equipa da epoca ativa
+	 */
+	private String perfilCalculado(Connection conn, int parmIdStaff, int parmTenantID) throws SQLException {
+		PreparedStatement preparedStatement = conn.prepareStatement("select ees.tipo from escalao_epoca_staff ees "
+				+ "inner join escalao_epoca ee on ee.id=ees.id_escalao_epoca "
+				+ "inner join epoca e on e.id=ee.id_epoca "
+				+ "where ees.id_staff=? and e.estado='1' and e.tenant_id=?");
+		preparedStatement.setInt(1, parmIdStaff);
+		preparedStatement.setInt(2, parmTenantID);
+		ResultSet rs = preparedStatement.executeQuery();
+		String perfil = null;
+		while (rs.next()) {
+			String funcao = CampoImportacao.funcao(rs.getString("tipo"));
+			if ("Treinador".equals(funcao) || "T-adjunto".equals(funcao)) {
+				return Identidade.PERFIL_TREINADOR;
+			}
+			perfil = Identidade.PERFIL_STAFF;
+		}
+		return perfil;
+	}
+
+	/**
+	 * Recalcula a conta ligada ao elemento do staff (Q10): as equipas passam a ser as do
+	 * plantel (todas as epocas) e o perfil o calculado. Nao faz nada sem conta ou com uma
+	 * conta ADMIN (D-A). Usa a ligacao recebida, sem commit proprio (corre tambem dentro da
+	 * transacao da importacao).
+	 */
+	public void recalculaContaStaff(Connection conn, int parmIdStaff) throws SQLException {
+		PreparedStatement preparedStatement = conn
+				.prepareStatement("select id, perfil, tenant_id from utilizadores where id_staff=?");
+		preparedStatement.setInt(1, parmIdStaff);
+		ResultSet rs = preparedStatement.executeQuery();
+		if (!rs.next() || isPerfil(rs.getString("perfil"), Identidade.PERFIL_ADMIN)) {
+			return;
+		}
+		int idUtilizador = rs.getInt("id");
+		int tenantId = rs.getInt("tenant_id");
+
+		preparedStatement = conn.prepareStatement("delete from utilizadores_escalao where id_utilizador=?");
+		preparedStatement.setInt(1, idUtilizador);
+		preparedStatement.executeUpdate();
+
+		preparedStatement = conn.prepareStatement("insert into utilizadores_escalao (id_utilizador, id_escalao_epoca) "
+				+ "select distinct ?, id_escalao_epoca from escalao_epoca_staff where id_staff=?");
+		preparedStatement.setInt(1, idUtilizador);
+		preparedStatement.setInt(2, parmIdStaff);
+		preparedStatement.executeUpdate();
+
+		String perfil = perfilCalculado(conn, parmIdStaff, tenantId);
+		if (perfil != null) {
+			preparedStatement = conn
+					.prepareStatement("update utilizadores set perfil=? where id=? and perfil<>'ADMIN'");
+			preparedStatement.setString(1, perfil);
+			preparedStatement.setInt(2, idUtilizador);
+			preparedStatement.executeUpdate();
+		}
+	}
+
+	/**
+	 * {@link #recalculaContaStaff(Connection, int)} numa ligacao e transacao proprias. Uma
+	 * falha fica so no log (com o staff, para o ADMIN repetir).
+	 *
+	 * @return {@code true} se o recalculo terminou sem erro
+	 */
+	public boolean recalculaContaStaff(int parmIdStaff) {
+		try (Connection conn = dbUtils.getConnection()) {
+			conn.setAutoCommit(false);
+			try {
+				recalculaContaStaff(conn, parmIdStaff);
+				conn.commit();
+				return true;
+			} catch (SQLException e) {
+				conn.rollback();
+				throw e;
+			} finally {
+				conn.setAutoCommit(true);
+			}
+		} catch (SQLException e) {
+			log.error("recalculaContaStaff | Erro ao recalcular a conta do staff " + parmIdStaff + ": " + e.getMessage(),
+					e);
+			return false;
+		}
+	}
+
+	/** Recalcula todas as contas ligadas a staff do tenant (mudanca de epoca ativa). */
+	public void recalculaContasStaff(int parmTenantID) {
+		ArrayList<Integer> idsStaff = new ArrayList<>();
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement preparedStatement = conn
+					.prepareStatement("select id_staff from utilizadores where id_staff is not null and tenant_id=?");
+			preparedStatement.setInt(1, parmTenantID);
+			ResultSet rs = preparedStatement.executeQuery();
+			while (rs.next()) {
+				idsStaff.add(rs.getInt("id_staff"));
+			}
+		} catch (SQLException e) {
+			log.error("recalculaContasStaff | Erro ao ler as contas de staff do tenant " + parmTenantID + ": "
+					+ e.getMessage(), e);
+			return;
+		}
+		for (Integer idStaff : idsStaff) {
+			recalculaContaStaff(idStaff);
+		}
+	}
+
+	/**
+	 * Convite de um elemento do staff (so ADMIN), a partir da ficha do staff. Cria o
+	 * pendente ligado ao staff, com o perfil calculado nesse momento (so informativo: a
+	 * ativacao volta a calcular), e envia o email de convite.
+	 *
+	 * @return o codigo de ativacao
+	 * @throws PedidoInvalidoException user ou email vazios, user com espacos ou com mais de 20
+	 *                                 caracteres, email invalido ou com mais de 100
+	 * @throws AcessoNegadoException staff inexistente ou de outro tenant
+	 * @throws ConflitoException staff inativo, sem equipa na epoca ativa, ja com conta ou
+	 *                           convite pendente, username ja existente, ou tenant sem staff
+	 */
+	public String convidarStaff(ConviteStaffData parmConvite, int parmTenantID) {
+
+		String user = parmConvite.getUser() == null ? "" : parmConvite.getUser().trim();
+		String email = parmConvite.getEmail() == null ? "" : parmConvite.getEmail().trim();
+		if (user.isEmpty() || email.isEmpty()) {
+			throw new PedidoInvalidoException("O utilizador e o email são obrigatórios.");
+		}
+		if (user.length() > 20 || user.matches(".*\\s.*")) {
+			throw new PedidoInvalidoException("O utilizador não pode ter espaços nem mais de 20 caracteres.");
+		}
+		// utilizadores_ativar.email e varchar(100)
+		if (email.length() > 100 || !email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+			throw new PedidoInvalidoException("O email não é válido.");
+		}
+
+		String nomeStaff;
+		String perfil;
+		try (Connection conn = dbUtils.getConnection()) {
+			// o nome e o do jogador quando o staff e um jogador (como em getEquipaIDLight)
+			PreparedStatement preparedStatement = conn.prepareStatement(
+					"select case when s.id_jogador <> '0' and j.id is not null then j.nome else s.nome end nome, s.estado "
+							+ "from staff s left join jogador j on j.id=s.id_jogador where s.id=? and s.tenant_id=?");
+			preparedStatement.setInt(1, parmConvite.getIdStaff());
+			preparedStatement.setInt(2, parmTenantID);
+			ResultSet rs = preparedStatement.executeQuery();
+			if (!rs.next()) {
+				throw new AcessoNegadoException();
+			}
+			nomeStaff = rs.getString("nome");
+			if (!"1".equals(rs.getString("estado"))) {
+				throw new ConflitoException("O elemento do staff está inativo.");
+			}
+
+			perfil = perfilCalculado(conn, parmConvite.getIdStaff(), parmTenantID);
+			if (perfil == null) {
+				throw new ConflitoException("O elemento do staff não está em nenhuma equipa da época atual.");
+			}
+
+			preparedStatement = conn.prepareStatement("select 1 from utilizadores where id_staff=?");
+			preparedStatement.setInt(1, parmConvite.getIdStaff());
+			if (preparedStatement.executeQuery().next()) {
+				throw new ConflitoException("O elemento do staff já tem conta.");
+			}
+
+			preparedStatement = conn
+					.prepareStatement("select 1 from utilizadores_ativar where id_staff=? and estado='0'");
+			preparedStatement.setInt(1, parmConvite.getIdStaff());
+			if (preparedStatement.executeQuery().next()) {
+				throw new ConflitoException("O elemento do staff já tem um convite pendente.");
+			}
+
+			if (existeUsername(conn, user, parmTenantID)) {
+				throw new ConflitoException("O utilizador já existe.");
+			}
+
+			if (Identidade.PERFIL_STAFF.equals(perfil) && !aceitaStaff(parmTenantID)) {
+				throw new ConflitoException("O clube ainda não aceita contas de staff.");
+			}
+		} catch (SQLException e) {
+			log.error("Erro em convidarStaff: " + e.getMessage(), e);
+			return "";
+		}
+
+		String code = inserirUtilizadorParaAtivar(user, "", nomeStaff, email, perfil, parmTenantID, null,
+				parmConvite.getIdStaff());
+		if (!code.isEmpty() && !enviarEmailConviteStaff(email, nomeStaff, code, parmTenantID)) {
+			log.error("convidarStaff | Erro ao enviar email de convite do staff " + parmConvite.getIdStaff());
+		}
+		return code;
+	}
+
+	/** temContaAtleta: o staff e um jogador (id_jogador<>0) e esse jogador ja tem conta. */
+	private static final String SQL_TEM_CONTA_ATLETA = "(s.id_jogador <> '0' and exists "
+			+ "(select 1 from utilizadores u2 where u2.id_jogador = s.id_jogador)) tem_conta_atleta";
+
+	/**
+	 * Estado do acesso de um elemento do staff: SEM_CONTA, PENDENTE (com o codigo), ATIVA,
+	 * DESATIVADA ou AGUARDA_PASSWORD, com o perfil da conta (ou do pendente).
+	 *
+	 * @throws AcessoNegadoException staff inexistente ou de outro tenant
+	 */
+	public AcessoAtletaData getAcessoStaff(int parmIdStaff, int parmTenantID) {
+
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement preparedStatement = conn.prepareStatement(
+					"select " + SQL_TEM_CONTA_ATLETA + " from staff s where s.id=? and s.tenant_id=?");
+			preparedStatement.setInt(1, parmIdStaff);
+			preparedStatement.setInt(2, parmTenantID);
+			ResultSet rs = preparedStatement.executeQuery();
+			if (!rs.next()) {
+				throw new AcessoNegadoException();
+			}
+			boolean temContaAtleta = rs.getBoolean("tem_conta_atleta");
+
+			preparedStatement = conn.prepareStatement(
+					"select id, user, email, estado, perfil from utilizadores where id_staff=? and tenant_id=?");
+			preparedStatement.setInt(1, parmIdStaff);
+			preparedStatement.setInt(2, parmTenantID);
+			rs = preparedStatement.executeQuery();
+			AcessoAtletaData acesso;
+			if (rs.next()) {
+				acesso = new AcessoAtletaData(estadoConta(rs.getString("estado")), rs.getInt("id"),
+						rs.getString("user"), rs.getString("email"), null);
+				acesso.setPerfil(rs.getString("perfil"));
+			} else {
+				preparedStatement = conn.prepareStatement(
+						"select user, email, code, perfil from utilizadores_ativar where id_staff=? and tenant_id=? and estado='0'");
+				preparedStatement.setInt(1, parmIdStaff);
+				preparedStatement.setInt(2, parmTenantID);
+				rs = preparedStatement.executeQuery();
+				if (rs.next()) {
+					acesso = new AcessoAtletaData("PENDENTE", null, rs.getString("user"), rs.getString("email"),
+							rs.getString("code"));
+					acesso.setPerfil(rs.getString("perfil"));
+				} else {
+					acesso = new AcessoAtletaData("SEM_CONTA", null, null, null, null);
+				}
+			}
+			acesso.setIdStaff(parmIdStaff);
+			acesso.setTemContaAtleta(temContaAtleta);
+			return acesso;
+
+		} catch (SQLException e) {
+			log.error("Erro em getAcessoStaff: " + e.getMessage(), e);
+		}
+
+		return null;
+	}
+
+	/**
+	 * Estado do acesso de todos os elementos do staff ativos do tenant (mesma regra de
+	 * {@link #getAcessoStaff}), numa so query.
+	 */
+	public ArrayList<AcessoAtletaData> getAcessoStaffs(int parmTenantID) {
+
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement preparedStatement = conn.prepareStatement(
+					"select s.id id_staff, u.id id_utilizador, u.user u_user, u.email u_email, u.estado u_estado,\r\n"
+							+ "u.perfil u_perfil, ua.user ua_user, ua.email ua_email, ua.code ua_code, ua.perfil ua_perfil,\r\n"
+							+ SQL_TEM_CONTA_ATLETA + "\r\n"
+							+ "from staff s\r\n"
+							+ "left join utilizadores u on u.id_staff=s.id and u.tenant_id=s.tenant_id\r\n"
+							+ "left join utilizadores_ativar ua on ua.id_staff=s.id and ua.tenant_id=s.tenant_id and ua.estado='0'\r\n"
+							+ "where s.tenant_id=? and s.estado='1'");
+			preparedStatement.setInt(1, parmTenantID);
+			ResultSet rs = preparedStatement.executeQuery();
+
+			// pendentes repetidos dao varias linhas por staff: a primeira chega
+			java.util.LinkedHashMap<Integer, AcessoAtletaData> porStaff = new java.util.LinkedHashMap<>();
+			while (rs.next()) {
+				int idStaff = rs.getInt("id_staff");
+				if (porStaff.containsKey(idStaff)) {
+					continue;
+				}
+				AcessoAtletaData acesso;
+				Integer idUtilizador = getInteger(rs, "id_utilizador");
+				if (idUtilizador != null) {
+					acesso = new AcessoAtletaData(estadoConta(rs.getString("u_estado")), idUtilizador,
+							rs.getString("u_user"), rs.getString("u_email"), null);
+					acesso.setPerfil(rs.getString("u_perfil"));
+				} else if (rs.getString("ua_user") != null) {
+					acesso = new AcessoAtletaData("PENDENTE", null, rs.getString("ua_user"), rs.getString("ua_email"),
+							rs.getString("ua_code"));
+					acesso.setPerfil(rs.getString("ua_perfil"));
+				} else {
+					acesso = new AcessoAtletaData("SEM_CONTA", null, null, null, null);
+				}
+				acesso.setIdStaff(idStaff);
+				acesso.setTemContaAtleta(rs.getBoolean("tem_conta_atleta"));
+				porStaff.put(idStaff, acesso);
+			}
+			return new ArrayList<>(porStaff.values());
+
+		} catch (SQLException e) {
+			log.error("Erro em getAcessoStaffs: " + e.getMessage(), e);
+		}
+
+		return null;
+	}
+
+	/**
 	 * Cancela os convites pendentes do user no tenant. utilizadores_ativar.estado:
 	 * '0' pendente, '1' ativado, '2' cancelado (Q5: marca, sem DELETE).
 	 *
@@ -716,6 +1109,7 @@ public class LoginHelper {
 				utilizadorData = new UtilizadorData(rs.getInt("id"), rs.getString("nome"), rs.getString("user"),
 						rs.getString("perfil"), rs.getString("email"), rs.getString("estado"));
 				utilizadorData.setIdJogador(getInteger(rs, "id_jogador"));
+				utilizadorData.setIdStaff(getInteger(rs, "id_staff"));
 				utilizadorData.setUltimoAcesso(rs.getTimestamp("ultimo_acesso"));
 				utilizadores.add(utilizadorData);
 			}
@@ -817,6 +1211,8 @@ public class LoginHelper {
 
 				utilizadorData = new UtilizadorData(rs.getInt("id"), rs.getString("nome"), rs.getString("user"),
 						rs.getString("perfil"), rs.getString("email"), rs.getString("estado"));
+				utilizadorData.setIdJogador(getInteger(rs, "id_jogador"));
+				utilizadorData.setIdStaff(getInteger(rs, "id_staff"));
 
 			}
 
@@ -927,14 +1323,26 @@ public class LoginHelper {
 		return rs.next() ? rs.getString("perfil") : null;
 	}
 
-	/** @throws ConflitoException se a conta for ATLETA (nao tem escaloes) */
+	/** Ficha de staff ligada ao utilizador (null se nao estiver ligada). */
+	private Integer getIdStaffUtilizador(Connection conn, int parmUserId) throws SQLException {
+		PreparedStatement preparedStatement = conn.prepareStatement("select id_staff from utilizadores where id=?");
+		preparedStatement.setInt(1, parmUserId);
+		ResultSet rs = preparedStatement.executeQuery();
+		return rs.next() ? getInteger(rs, "id_staff") : null;
+	}
+
+	/** @throws ConflitoException se a conta for ATLETA (nao tem escaloes) ou ligada a staff e nao ADMIN */
 	public boolean updateUserWithEscaloes(ArrayList<Integer> parmEscaloes, int parmUserId) {
 
 
 
 		try (Connection conn = dbUtils.getConnection()) {
-			if (isPerfilAtleta(getPerfilUtilizador(conn, parmUserId))) {
+			String perfilAtual = getPerfilUtilizador(conn, parmUserId);
+			if (isPerfilAtleta(perfilAtual)) {
 				throw new ConflitoException("Uma conta de atleta não tem escalões.");
+			}
+			if (getIdStaffUtilizador(conn, parmUserId) != null && !isPerfil(perfilAtual, Identidade.PERFIL_ADMIN)) {
+				throw new ConflitoException("As equipas de uma conta de staff vêm do plantel.");
 			}
 
 			// PRIMEIRO APAGA OS ESCALOES DA EPOCA ATUAL
@@ -975,15 +1383,38 @@ public class LoginHelper {
 		}
 	}
 
-	/** @throws ConflitoException se o pedido mudar o perfil de ou para ATLETA */
+	/**
+	 * @throws ConflitoException se o pedido mudar o perfil de ou para ATLETA, der a uma conta
+	 *                           ligada a staff um perfil que nao seja ADMIN nem o atual (exceto
+	 *                           voltar de ADMIN ao calculado), ou der STAFF a uma conta solta (D-D)
+	 */
 	public boolean updateUser(int parmUserId, UtilizadorData parmUserData) {
 
 
 
 		try (Connection conn = dbUtils.getConnection()) {
 			// o perfil ATLETA so se cria por convite e nao se troca (R5, R20)
-			if (isPerfilAtleta(getPerfilUtilizador(conn, parmUserId)) != isPerfilAtleta(parmUserData.getPerfil())) {
+			String perfilAtual = getPerfilUtilizador(conn, parmUserId);
+			String perfilPedido = parmUserData.getPerfil();
+			if (isPerfilAtleta(perfilAtual) != isPerfilAtleta(perfilPedido)) {
 				throw new ConflitoException("Não é possível mudar o perfil de ou para ATLETA.");
+			}
+			Integer idStaff = getIdStaffUtilizador(conn, parmUserId);
+			// de ADMIN para TREINADOR ou STAFF: grava e recalcula o perfil a partir do plantel (Q12)
+			boolean recalcula = false;
+			if (idStaff != null) {
+				boolean mesmo = perfilPedido != null && perfilAtual != null
+						&& perfilPedido.trim().equalsIgnoreCase(perfilAtual.trim());
+				if (!mesmo && !isPerfil(perfilPedido, Identidade.PERFIL_ADMIN)) {
+					if (isPerfil(perfilAtual, Identidade.PERFIL_ADMIN) && (isPerfil(perfilPedido, Identidade.PERFIL_TREINADOR)
+							|| isPerfil(perfilPedido, Identidade.PERFIL_STAFF))) {
+						recalcula = true;
+					} else {
+						throw new ConflitoException("O perfil de uma conta de staff vem da função na equipa.");
+					}
+				}
+			} else if (isPerfil(perfilPedido, Identidade.PERFIL_STAFF) && !isPerfil(perfilAtual, Identidade.PERFIL_STAFF)) {
+				throw new ConflitoException("O perfil STAFF só se atribui por convite de staff.");
 			}
 
 			PreparedStatement preparedStatement = conn
@@ -996,6 +1427,9 @@ public class LoginHelper {
 
 			preparedStatement.executeUpdate();
 
+			if (recalcula) {
+				recalculaContaStaff(conn, idStaff);
+			}
 
 			return true;
 
@@ -1066,7 +1500,7 @@ public class LoginHelper {
 			// APAGA POSSIVEIS REGISTOS EM ATIVAÇÃO
 
 			preparedStatement = conn.prepareStatement(
-					"SELECT u.user, u.nome, u.email, u.perfil, u.tenant_id, u.id_jogador, ue.id_escalao_epoca "
+					"SELECT u.user, u.nome, u.email, u.perfil, u.tenant_id, u.id_jogador, u.id_staff, ue.id_escalao_epoca "
 							+ "FROM utilizadores u LEFT JOIN utilizadores_escalao ue ON u.id = ue.id_utilizador WHERE u.id=?");
 
 			preparedStatement.setInt(1, parmUserId);
@@ -1084,6 +1518,7 @@ public class LoginHelper {
 			String perfil = null;
 			int tenantId = 0;
 			Integer idJogador = null;
+			Integer idStaff = null;
 
 			while (rs.next()) {
 
@@ -1097,6 +1532,7 @@ public class LoginHelper {
 				perfil = rs.getString("perfil");
 				tenantId = rs.getInt("tenant_id");
 				idJogador = getInteger(rs, "id_jogador");
+				idStaff = getInteger(rs, "id_staff");
 
 			}
 
@@ -1110,8 +1546,8 @@ public class LoginHelper {
 			}
 			
 
-			// o pendente mantem o jogador da conta (CA15); sem verificacao de username, que ja existe
-			inserirUtilizadorParaAtivar(user, tmpIdsEscalao, nome, email, perfil, tenantId, idJogador);
+			// o pendente mantem o jogador e o staff da conta (CA15); sem verificacao de username, que ja existe
+			inserirUtilizadorParaAtivar(user, tmpIdsEscalao, nome, email, perfil, tenantId, idJogador, idStaff);
 
 
 			return true;
@@ -1153,24 +1589,48 @@ public class LoginHelper {
 	private boolean enviarEmailConviteAtleta(String parmEmail, String parmNomeJogador, String parmCode,
 			int parmTenantID) {
 		String clube = tenantProperties.getTenant_id().get(String.valueOf(parmTenantID)).get("name");
-		String html = "<!DOCTYPE html>" + "<html>"
-				+ "<body style='font-family: Arial, sans-serif; background-color:#f4f4f4; padding:20px;'>"
-				+ "  <div style='max-width:600px; margin:0 auto; background:#fff; padding:20px; border-radius:8px; box-shadow:0 2px 4px rgba(0,0,0,0.1);'>"
-				+ "    <h2 style='color:#333;'>Olá,</h2>"
-				+ "    <p style='color:#555;'>O clube <b>" + HtmlUtils.htmlEscape(clube)
-				+ "</b> convidou-o a aceder à ficha de atleta de <b>"
-				+ HtmlUtils.htmlEscape(parmNomeJogador == null ? "" : parmNomeJogador)
-				+ "</b> na plataforma Sports Manager. Para ativar o acesso, clique no botão abaixo:</p>"
-				+ "    <p style='text-align:center; margin:30px 0;'>" + "      <a href='" + getLinkAtivacao(parmCode, parmTenantID)
-				+ "' style='background:#007bff; color:#fff; padding:12px 24px; text-decoration:none; border-radius:5px; font-size:16px;'>Ativar Acesso</a>"
-				+ "    </p>"
-				+ "    <p style='color:#777; font-size:14px;'>Se não esperava este convite, pode ignorar este email.</p>"
-				+ "    <hr style='margin-top:30px;'/>"
-				+ "    <p style='font-size:12px; color:#999;'>Este email foi enviado automaticamente, por favor não responda.</p>"
-				+ "  </div>" + "</body>" + "</html>";
+		String nomeJogador = parmNomeJogador == null ? "" : parmNomeJogador;
+		String texto = "O clube <b>" + HtmlUtils.htmlEscape(clube) + "</b> convidou-o a aceder à ficha de atleta de <b>"
+				+ HtmlUtils.htmlEscape(nomeJogador)
+				+ "</b> na plataforma Sports Manager. Para ativar o acesso, clique no botão abaixo.";
 
-		return emailService.enviarEmailHtml(parmEmail, "Convite de acesso à ficha de atleta - Sports Manager | " + clube,
-				html);
+		return enviarEmailConvite(parmEmail, "Convite de acesso à ficha de atleta - Sports Manager | " + clube, clube,
+				"O clube " + clube + " convidou-o a aceder à ficha de atleta de " + nomeJogador + ".", "Olá,", texto,
+				"Aceitar convite", getLinkAtivacao(parmCode, parmTenantID),
+				"Se não esperava este convite, pode ignorar este email.");
+	}
+
+	/** Email de convite de staff (R8), usado no convite e no reenvio. */
+	private boolean enviarEmailConviteStaff(String parmEmail, String parmNomeStaff, String parmCode,
+			int parmTenantID) {
+		String clube = tenantProperties.getTenant_id().get(String.valueOf(parmTenantID)).get("name");
+		String texto = "O clube <b>" + HtmlUtils.htmlEscape(clube)
+				+ "</b> convidou-o, como elemento do staff, a aceder à plataforma Sports Manager."
+				+ " Para ativar o acesso, clique no botão abaixo.";
+
+		return enviarEmailConvite(parmEmail, "Convite de acesso de staff - Sports Manager | " + clube, clube,
+				"O clube " + clube + " convidou-o a aceder ao Sports Manager como elemento do staff.",
+				"Olá " + (parmNomeStaff == null ? "" : parmNomeStaff) + ",", texto, "Aceitar convite",
+				getLinkAtivacao(parmCode, parmTenantID), "Se não esperava este convite, pode ignorar este email.");
+	}
+
+	/**
+	 * Envia um email de convite/ativacao com o template comum, com o logotipo SM e,
+	 * se existir em resources/email, o do clube (inline por CID). Sem o logotipo do
+	 * clube, o cabecalho fica so com o nome.
+	 */
+	private boolean enviarEmailConvite(String parmEmail, String parmAssunto, String parmClube, String parmPreheader,
+			String parmTitulo, String parmTextoHtml, String parmBotao, String parmLink, String parmNota) {
+		Map<String, String> imagens = new LinkedHashMap<>();
+		imagens.put(EmailConviteTemplate.CID_SM, EmailConviteTemplate.LOGO_SM);
+		String logoClube = EmailConviteTemplate.logoClube(parmClube);
+		boolean comLogoClube = logoClube != null && new ClassPathResource(logoClube).exists();
+		if (comLogoClube) {
+			imagens.put(EmailConviteTemplate.CID_CLUBE, logoClube);
+		}
+		String html = EmailConviteTemplate.convite(parmClube, comLogoClube, parmPreheader, parmTitulo, parmTextoHtml,
+				parmBotao, parmLink, parmNota);
+		return emailService.enviarEmailHtml(parmEmail, parmAssunto, html, imagens);
 	}
 
 	public String reenviarEmailAtivacao(UtilizadorParaAtivarData parmUtilizadorData, int parmTenantID) {
@@ -1228,9 +1688,11 @@ public class LoginHelper {
 		String codigoAtivacao = null;
 		String perfil = null;
 		String nomeJogador = null;
+		Integer idStaff = null;
+		String nomeStaff = null;
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn.prepareStatement(
-					"select ua.code, ua.perfil, j.nome nome_jogador from utilizadores_ativar ua\r\n"
+					"select ua.code, ua.perfil, j.nome nome_jogador, ua.id_staff, ua.nome from utilizadores_ativar ua\r\n"
 							+ "left join jogador j on j.id=ua.id_jogador\r\n"
 							+ "where ua.estado='0' and ua.user=? and ua.tenant_id=?");
 			preparedStatement.setString(1, parmUser);
@@ -1240,6 +1702,8 @@ public class LoginHelper {
 				codigoAtivacao = rs.getString("code");
 				perfil = rs.getString("perfil");
 				nomeJogador = rs.getString("nome_jogador");
+				idStaff = getInteger(rs, "id_staff");
+				nomeStaff = rs.getString("nome");
 			}
 		} catch (SQLException e) {
 			log.error("Erro em reenviarEmailAtivacao: " + e.getMessage(), e);
@@ -1252,28 +1716,18 @@ public class LoginHelper {
 		if (isPerfilAtleta(perfil)) {
 			return enviarEmailConviteAtleta(enderecoEmail, nomeJogador, codigoAtivacao, parmTenantID);
 		}
+		if (idStaff != null) {
+			return enviarEmailConviteStaff(enderecoEmail, nomeStaff, codigoAtivacao, parmTenantID);
+		}
 
-		String linkAtivacao = "https://sm.com.pt/"
-				+ tenantProperties.getTenant_id().get(String.valueOf(parmTenantID)).get("name") + "/#/ativeuser?code="
-				+ codigoAtivacao;
+		String clube = tenantProperties.getTenant_id().get(String.valueOf(parmTenantID)).get("name");
+		String texto = "Obrigado por se registar na plataforma <b>Sports Manager - " + HtmlUtils.htmlEscape(clube)
+				+ "</b>. Para concluir o seu registo, clique no botão abaixo.";
 
-		String html = "<!DOCTYPE html>" + "<html>"
-				+ "<body style='font-family: Arial, sans-serif; background-color:#f4f4f4; padding:20px;'>"
-				+ "  <div style='max-width:600px; margin:0 auto; background:#fff; padding:20px; border-radius:8px; box-shadow:0 2px 4px rgba(0,0,0,0.1);'>"
-				+ "    <h2 style='color:#333;'>Olá " + HtmlUtils.htmlEscape(parmNome == null ? "" : parmNome) + ",</h2>"
-				+ "    <p style='color:#555;'>Obrigado por se registar na plataforma <b>Sports Manager - "
-				+ tenantProperties.getTenant_id().get(String.valueOf(parmTenantID)).get("name")
-				+ "</b>. Para concluir o seu registo, clique no botão abaixo:</p>"
-				+ "    <p style='text-align:center; margin:30px 0;'>" + "      <a href='" + linkAtivacao
-				+ "' style='background:#007bff; color:#fff; padding:12px 24px; text-decoration:none; border-radius:5px; font-size:16px;'>Ativar Conta</a>"
-				+ "    </p>"
-				+ "    <p style='color:#777; font-size:14px;'>Se não se registou, pode ignorar este email.</p>"
-				+ "    <hr style='margin-top:30px;'/>"
-				+ "    <p style='font-size:12px; color:#999;'>Este email foi enviado automaticamente, por favor não responda.</p>"
-				+ "  </div>" + "</body>" + "</html>";
-
-		return emailService.enviarEmailHtml(enderecoEmail, "Ative a sua conta - Sports Manager | "
-				+ tenantProperties.getTenant_id().get(String.valueOf(parmTenantID)).get("name"), html);
+		return enviarEmailConvite(enderecoEmail, "Ative a sua conta - Sports Manager | " + clube, clube,
+				"Falta só um passo para concluir o seu registo no Sports Manager.",
+				"Olá " + (parmNome == null ? "" : parmNome) + ",", texto, "Ativar conta",
+				getLinkAtivacao(codigoAtivacao, parmTenantID), "Se não se registou, pode ignorar este email.");
 	}
 
 }

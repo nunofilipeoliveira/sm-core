@@ -28,6 +28,12 @@ public class Auth {
     private String authorizationMode = "REPORT";
 
     /**
+     * Contas super-utilizador, {@code tenant_id:user} (ex. {@code 1:Nuno}). Propriedade
+     * {@code sm.core.security.auth.super-utilizadores}, separada por virgulas. Vazia: ninguem (falha fechada).
+     */
+    private List<String> superUtilizadores = new ArrayList<>();
+
+    /**
      * Caminhos que nao exigem token (comparados por prefixo): autenticacao,
      * ativacao de conta, sonda, monitorizacao e o handshake do WebSocket
      * (autenticado a parte pelo {@code WebSocketSessionGuard}).
@@ -94,6 +100,14 @@ public class Auth {
     /** Indica se as negacoes da matriz de acesso (perfis de staff) devem ser aplicadas. */
     public boolean isAuthorizationEnforce() {
         return authorizationMode != null && "ENFORCE".equalsIgnoreCase(authorizationMode.trim());
+    }
+
+    public List<String> getSuperUtilizadores() {
+        return superUtilizadores;
+    }
+
+    public void setSuperUtilizadores(List<String> superUtilizadores) {
+        this.superUtilizadores = superUtilizadores;
     }
 
     public List<String> getPublicPaths() {

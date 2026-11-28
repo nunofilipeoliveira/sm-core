@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
 import sm.core.config.Auth;
 import sm.core.config.SecurityProperties;
@@ -36,6 +37,9 @@ public class AutorizacaoHelper {
 
 	@Autowired
 	private FuncionalidadeHelper funcionalidadeHelper;
+
+	@Autowired
+	private PermissaoHelper permissaoHelper;
 
 	public AutorizacaoHelper(DBUtils dbUtils, SecurityProperties properties) {
 		this.dbUtils = dbUtils;
@@ -126,9 +130,65 @@ public class AutorizacaoHelper {
 	}
 
 	/**
-	 * Staff: o recurso e do tenant do token. ATLETA: so o proprio jogador e os seus jogos.
+	 * Equipa(s) do recurso, para a pertenca do STAFF ({@code null}: tipo nao permitido ao STAFF).
+	 * JOGADOR e STAFF: as equipas em que estao no plantel (R11).
+	 */
+	private static String sqlEquipaDoRecurso(TipoRecurso parmTipo) {
+		switch (parmTipo) {
+		case EQUIPA:
+			return "?";
+		case JOGO:
+			return "select j.equipa_id from jogo j where j.id = ?";
+		case PRESENCA:
+			return "select p.id_equipa from presencas p where p.id = ?";
+		case EVENTO:
+			return "select j.equipa_id from jogo_evento ev inner join jogo j on j.id = ev.id_jogo where ev.id = ?";
+		case TREINO:
+			// evento de grupo (id_equipa NULL): recusa
+			return "select t.id_equipa from treino t where t.id = ?";
+		case JOGADOR:
+			return "select eej.id_escalao_epoca from escalao_epoca_jogador eej where eej.id_jogador = ?";
+		case STAFF:
+			return "select ees.id_escalao_epoca from escalao_epoca_staff ees where ees.id_staff = ?";
+		default:
+			return null;
+		}
+	}
+
+	/**
+	 * STAFF: a equipa do recurso (ou, para JOGADOR e STAFF, uma das equipas do plantel) e uma
+	 * equipa da conta ({@code utilizadores_escalao}) na epoca ativa do tenant. Em erro de BD
+	 * devolve {@code false} (recusa).
+	 */
+	public boolean equipaDaConta(TipoRecurso parmTipo, int parmId, Identidade parmIdentidade) {
+		String equipa = sqlEquipaDoRecurso(parmTipo);
+		if (equipa == null) {
+			return false;
+		}
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement preparedStatement = conn.prepareStatement("select 1 from utilizadores_escalao ue "
+					+ "inner join escalao_epoca ee on ee.id = ue.id_escalao_epoca "
+					+ "inner join epoca e on e.id = ee.id_epoca "
+					+ "where ue.id_utilizador = ? and e.tenant_id = ? and e.estado = '1' "
+					+ "and ue.id_escalao_epoca in (" + equipa + ") LIMIT 1");
+			preparedStatement.setInt(1, parmIdentidade.getIdUtilizador());
+			preparedStatement.setInt(2, parmIdentidade.getTenantId());
+			preparedStatement.setInt(3, parmId);
+			return preparedStatement.executeQuery().next();
+		} catch (SQLException e) {
+			log.error("Erro em equipaDaConta: " + e.getMessage(), e);
+			return false;
+		}
+	}
+
+	/**
+	 * Staff: o recurso e do tenant do token. STAFF: so recursos das equipas da conta na
+	 * epoca ativa. ATLETA: so o proprio jogador e os seus jogos.
 	 */
 	public boolean temAcessoAoRecurso(Identidade parmIdentidade, TipoRecurso parmTipo, int parmId) {
+		if (parmIdentidade.isStaff()) {
+			return equipaDaConta(parmTipo, parmId, parmIdentidade);
+		}
 		if (parmIdentidade.isAtleta()) {
 			Integer jid = parmIdentidade.getIdJogador();
 			if (jid == null) {
@@ -160,16 +220,152 @@ public class AutorizacaoHelper {
 	}
 
 	/**
-	 * Recusa: ATLETA sempre; staff so com {@code authorization-mode=ENFORCE}, senao
+	 * Recusa: ATLETA e STAFF sempre; os outros perfis so com {@code authorization-mode=ENFORCE}, senao
 	 * fica so o registo "REPORT: seria negado".
 	 *
 	 * @throws AcessoNegadoException quando a recusa e aplicada
 	 */
 	public void nega(Identidade parmIdentidade, HttpServletRequest parmRequest, String parmMotivo) {
-		boolean aplica = parmIdentidade.isAtleta() || auth.isAuthorizationEnforce();
+		boolean aplica = parmIdentidade.isAtleta() || parmIdentidade.isStaff() || auth.isAuthorizationEnforce();
 		logNegado(aplica ? "negado" : "REPORT: seria negado", parmIdentidade, parmRequest, parmMotivo);
 		if (aplica) {
 			throw new AcessoNegadoException();
+		}
+	}
+
+	/**
+	 * Permissao configuravel do perfil (gestao-perfis, D-E). Nao faz nada sem codigo, sem
+	 * identidade (D-J), ao ADMIN nem ao ATLETA (Q1). Para os outros, a recusa aplica-se sempre,
+	 * em qualquer {@code authorization-mode} (R15).
+	 *
+	 * @throws AcessoNegadoException sem a permissao
+	 */
+	public void exigePermissao(Identidade parmIdentidade, String parmCodigo, HttpServletRequest parmRequest) {
+		if (parmCodigo == null || parmIdentidade == null || parmIdentidade.isAdmin() || parmIdentidade.isAtleta()) {
+			return;
+		}
+		if (!permissaoHelper.tem(parmIdentidade, parmCodigo)) {
+			logNegado("negado", parmIdentidade, parmRequest, "permissao " + parmCodigo);
+			throw new AcessoNegadoException();
+		}
+	}
+
+	/**
+	 * Recusa sem depender do {@code authorization-mode} (super-utilizadores, D7): usada nas rotas
+	 * {@code superUtilizador()} quando falha o tenant ou o recurso.
+	 *
+	 * @throws AcessoNegadoException sempre
+	 */
+	public void negaSempre(Identidade parmIdentidade, HttpServletRequest parmRequest, String parmMotivo) {
+		logNegado("negado", parmIdentidade, parmRequest, parmMotivo);
+		throw new AcessoNegadoException();
+	}
+
+	/**
+	 * Conta super-utilizador: perfil ADMIN e {@code tenant:user} na lista
+	 * {@code sm.core.security.auth.super-utilizadores}. Lista vazia: ninguem (falha fechada).
+	 */
+	public boolean isSuperUtilizador(int parmTenantId, String parmUser, String parmPerfil) {
+		if (parmUser == null || parmPerfil == null || !"ADMIN".equalsIgnoreCase(parmPerfil.trim())) {
+			return false;
+		}
+		List<String> lista = auth.getSuperUtilizadores();
+		if (lista == null) {
+			return false;
+		}
+		for (String entrada : lista) {
+			if (entradaCorresponde(entrada, parmTenantId, parmUser)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Entrada {@code tenant_id:user}: separador so na primeira ocorrencia de {@code :}, user sem maiusculas. */
+	static boolean entradaCorresponde(String parmEntrada, int parmTenantId, String parmUser) {
+		if (parmEntrada == null || parmUser == null) {
+			return false;
+		}
+		String[] partes = parmEntrada.split(":", 2);
+		return partes.length == 2 && partes[0].trim().equals(String.valueOf(parmTenantId))
+				&& partes[1].trim().equalsIgnoreCase(parmUser.trim());
+	}
+
+	/** Formato {@code <inteiro>:<texto>} (texto nao vazio). */
+	static boolean entradaValida(String parmEntrada) {
+		if (parmEntrada == null) {
+			return false;
+		}
+		String[] partes = parmEntrada.split(":", 2);
+		return partes.length == 2 && partes[0].trim().matches("\\d+") && !partes[1].trim().isEmpty();
+	}
+
+	/**
+	 * Rota reservada a super-utilizadores. Aplicado sempre, em qualquer modo e tambem sem
+	 * identidade, como {@code exigePermissao}.
+	 *
+	 * @throws AcessoNegadoException sem identidade ou se a conta nao for super-utilizador
+	 */
+	public void exigeSuperUtilizador(Identidade parmIdentidade, HttpServletRequest parmRequest) {
+		if (parmIdentidade == null) {
+			// sem log por utilizador: o filtro de token ja regista o pedido sem token
+			throw new AcessoNegadoException();
+		}
+		if (!isSuperUtilizador(parmIdentidade.getTenantId(), parmIdentidade.getUser(), parmIdentidade.getPerfil())) {
+			logNegado("negado", parmIdentidade, parmRequest, "super-utilizador");
+			throw new AcessoNegadoException();
+		}
+	}
+
+	/** Aviso no arranque sobre a lista de super-utilizadores (sem registar nomes de utilizador). */
+	@PostConstruct
+	void avisaSuperUtilizadores() {
+		List<String> lista = auth.getSuperUtilizadores();
+		int validas = 0;
+		if (lista != null) {
+			for (int i = 0; i < lista.size(); i++) {
+				if (entradaValida(lista.get(i))) {
+					validas++;
+				} else {
+					log.warn("Entrada {} de sm.core.security.auth.super-utilizadores mal formada (esperado tenant_id:user).",
+							i + 1);
+				}
+			}
+		}
+		if (validas == 0) {
+			log.warn("Nenhum super-utilizador configurado (sm.core.security.auth.super-utilizadores): ninguem pode mudar "
+					+ "a epoca, criar/apagar equipas nem ver o historico de logins.");
+		} else {
+			log.info("Super-utilizadores configurados: {}", validas);
+		}
+	}
+
+	/**
+	 * Self-check do parser da lista, fora do runtime e sem testes Maven. Correr com
+	 * {@code java -cp target/classes;<slf4j-api.jar>;<tomcat-embed-core.jar> sm.core.helper.AutorizacaoHelper}.
+	 */
+	public static void main(String[] args) {
+		confirma(entradaCorresponde("1:Nuno", 1, "Nuno"), "igual");
+		confirma(entradaCorresponde(" 1 : nuno ", 1, "NUNO "), "trim e maiusculas");
+		confirma(!entradaCorresponde("1:Nuno", 2, "Nuno"), "outro tenant");
+		confirma(!entradaCorresponde("1:Nuno", 1, "Nunos"), "outro user");
+		confirma(!entradaCorresponde("Nuno", 1, "Nuno"), "sem separador");
+		confirma(!entradaCorresponde("", 1, ""), "vazia");
+		confirma(!entradaCorresponde(null, 1, "Nuno"), "nula");
+		confirma(!entradaCorresponde("1:Nuno", 1, null), "user nulo");
+		confirma(entradaCorresponde("1:a:b", 1, "a:b"), "so a primeira ocorrencia de :");
+		confirma(!entradaCorresponde("01:Nuno", 1, "Nuno"), "tenant comparado como texto");
+		confirma(entradaValida("3:Nuno"), "valida");
+		confirma(!entradaValida("x:Nuno"), "tenant nao numerico");
+		confirma(!entradaValida("3:"), "user vazio");
+		confirma(!entradaValida("3"), "sem separador");
+		confirma(!entradaValida(null), "nula");
+		System.out.println("AutorizacaoHelper self-check OK");
+	}
+
+	private static void confirma(boolean parmCondicao, String parmCaso) {
+		if (!parmCondicao) {
+			throw new IllegalStateException("self-check falhou: " + parmCaso);
 		}
 	}
 

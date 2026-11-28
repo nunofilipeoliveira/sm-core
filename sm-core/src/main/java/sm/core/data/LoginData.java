@@ -19,8 +19,19 @@ public class LoginData {
 	// codigo de ativacao, so no pedido de createuser
 	@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
 	private String code;
+	// super-utilizadores: indicado pelo servidor no login, ignorado se vier no pedido
+	@JsonProperty(access = JsonProperty.Access.READ_ONLY)
+	private boolean superUtilizador;
 
 	public LoginData() {
+	}
+
+	public boolean isSuperUtilizador() {
+		return superUtilizador;
+	}
+
+	public void setSuperUtilizador(boolean superUtilizador) {
+		this.superUtilizador = superUtilizador;
 	}
 
 	public Integer getIdJogador() {
