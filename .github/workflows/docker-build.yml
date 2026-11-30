@@ -79,10 +79,15 @@ jobs:
 
       - name: Refresh smcorews
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_URL: ${{ secrets.DB_URL }}
+          MAIL_PWD: ${{ secrets.MAIL_PWD }}
         with:
           host: 178.105.141.106
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
+          envs: DB_PASSWORD,DB_URL,MAIL_PWD
           script: |
             cd /SM
             docker compose pull smcorews
