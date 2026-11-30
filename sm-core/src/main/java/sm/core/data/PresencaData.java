@@ -55,6 +55,11 @@ public class PresencaData {
 	private String user_criacao;
 	private ArrayList<PresencaJogadorData> jogadoresPresenca;
 	private ArrayList<PresencaStaffData> staffPresenca;
+	/** presenca-fisico: fisicos ligados ao treino da presenca (idFisico, horaInicio, horas, posicao, participantes, excluidos) */
+	private java.util.List<java.util.Map<String, Object>> fisicos;
+
+	public java.util.List<java.util.Map<String, Object>> getFisicos() { return fisicos; }
+	public void setFisicos(java.util.List<java.util.Map<String, Object>> fisicos) { this.fisicos = fisicos; }
 
 	public ArrayList<PresencaStaffData> getStaffPresenca() {
 		return staffPresenca;

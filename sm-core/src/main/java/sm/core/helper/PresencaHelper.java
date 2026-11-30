@@ -5,12 +5,19 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import sm.core.data.PresencaData;
 import sm.core.data.PresencaJogadorData;
+import sm.core.data.PresencaJogadorFisicoData;
+import sm.core.security.PedidoInvalidoException;
 import sm.core.utils.EmailService;
 import sm.core.utils.TenantProperties;
 
@@ -129,6 +136,7 @@ public class PresencaHelper {
 			}
 
 			presencas.add(presencaData);
+			juntaFisicos(conn, presencas);
 
 			dbUtils.closeConnection(conn);
 			return presencas;
@@ -210,6 +218,7 @@ public class PresencaHelper {
 			while (rs.next()) {
 				presencaData.addStaff(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4));
 			}
+			juntaFisicos(conn, java.util.Collections.singletonList(presencaData));
 
 			dbUtils.closeConnection(conn);
 			return presencaData;
@@ -535,7 +544,7 @@ public class PresencaHelper {
 	 *                                 classificacao gravada (os jogadores novos ficam sem classificacao)
 	 */
 	public boolean updatePresenca(PresencaData parmPresencaData, Integer parmIdUtilizador,
-			boolean parmMantemClassificacoes) {
+			boolean parmMantemClassificacoes, List<Map<String, Object>> parmFisicos) {
 
 		PresencaData oldPresenca = loadPresencasbyID(parmPresencaData.getId());
 		if (parmMantemClassificacoes && parmPresencaData.getJogadoresPresenca() != null) {
@@ -559,14 +568,20 @@ public class PresencaHelper {
 		Connection conn = null;
 
 		try {
+			// presenca-fisico: tudo numa transacao (historico incluido), validado antes de escrever
+			conn = dbUtils.getConnection();
+			conn.setAutoCommit(false);
+			Map<String, String[]> fisicosGravados = leFisicosGravados(conn, parmPresencaData.getId());
+			validaFisicos(parmPresencaData.getJogadoresPresenca(), parmFisicos, fisicosGravados);
+
 			// compara se o dia e/ou hora foram alterados:
 			if (oldPresenca.getData() != parmPresencaData.getData()) {
-				registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+				registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 						"Alteração da Data | " + oldPresenca.getData() + " => " + parmPresencaData.getData());
 			}
 			if (!oldPresenca.getHora().trim().equals(parmPresencaData.getHora().trim())) {
 				// regista alteração da hora
-				registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+				registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 						"Alteração da Hora | " + oldPresenca.getHora() + " => " + parmPresencaData.getHora());
 			}
 
@@ -579,7 +594,7 @@ public class PresencaHelper {
 						if (!oldPresenca.getJogadoresPresenca().get(i).getEstado()
 								.equals(parmPresencaData.getJogadoresPresenca().get(z).getEstado())) {
 							// regista alteração de estado
-							registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+							registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 									"Alteração do estado do Jogador | "
 											+ parmPresencaData.getJogadoresPresenca().get(z).getNome_jogador() + ": "
 											+ oldPresenca.getJogadoresPresenca().get(i).getEstado() + " => "
@@ -588,7 +603,7 @@ public class PresencaHelper {
 						if (!oldPresenca.getJogadoresPresenca().get(i).getMotivo()
 								.equals(parmPresencaData.getJogadoresPresenca().get(z).getMotivo())) {
 							// regista alteração de motivo
-							registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+							registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 									"Alteração do motivo do Jogador | "
 											+ parmPresencaData.getJogadoresPresenca().get(z).getNome_jogador() + ": "
 											+ oldPresenca.getJogadoresPresenca().get(i).getMotivo() + " => "
@@ -611,7 +626,7 @@ public class PresencaHelper {
 						if (!oldPresenca.getStaffPresenca().get(i).getEstado()
 								.equals(parmPresencaData.getStaffPresenca().get(z).getEstado())) {
 							// regista alteração de estado
-							registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+							registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 									"Alteração do estado do Staff | "
 											+ parmPresencaData.getStaffPresenca().get(z).getnome_staff() + ": "
 											+ oldPresenca.getStaffPresenca().get(i).getEstado() + " => "
@@ -620,7 +635,7 @@ public class PresencaHelper {
 						if (!oldPresenca.getStaffPresenca().get(i).getMotivo()
 								.equals(parmPresencaData.getStaffPresenca().get(z).getMotivo())) {
 							// regista alteração de motivo
-							registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+							registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 									"Alteração do motivo do Staff | "
 											+ parmPresencaData.getStaffPresenca().get(z).getnome_staff() + ": "
 											+ oldPresenca.getStaffPresenca().get(i).getMotivo() + " => "
@@ -632,13 +647,11 @@ public class PresencaHelper {
 
 			}
 
-			conn = dbUtils.getConnection();
-
 			for (int i = oldPresenca.getJogadoresPresenca().size(); i < parmPresencaData.getJogadoresPresenca()
 					.size(); i++) {
 
 				// significa que é um jogador novo na ficha. Registar no histórico
-				registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+				registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 						"Novo Jogador:" + parmPresencaData.getJogadoresPresenca().get(i).getNome_jogador()
 								+ " | Estado:" + parmPresencaData.getJogadoresPresenca().get(i).getEstado() + " Motivo:"
 								+ parmPresencaData.getJogadoresPresenca().get(i).getMotivo());
@@ -707,7 +720,7 @@ public class PresencaHelper {
 					.size(); i++) {
 
 				// significa que é um staff novo na ficha. Registar no histórico
-				registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+				registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 						"Novo Staff:" + parmPresencaData.getStaffPresenca().get(i).getnome_staff()
 								+ " | Estado:" + parmPresencaData.getStaffPresenca().get(i).getEstado() + " Motivo:"
 								+ parmPresencaData.getStaffPresenca().get(i).getMotivo());
@@ -738,12 +751,17 @@ public class PresencaHelper {
 				if (!found) {
 					// Delete from DB
 					preparedStatement = conn.prepareStatement(
+							"delete from presenca_fisico where id_presenca=? and id_jogador=?");
+					preparedStatement.setInt(1, parmPresencaData.getId());
+					preparedStatement.setInt(2, oldPresenca.getJogadoresPresenca().get(i).getId_jogador());
+					preparedStatement.executeUpdate();
+					preparedStatement = conn.prepareStatement(
 							"delete from presenca_jogador where id_presenca=? and id_jogador=?");
 					preparedStatement.setInt(1, parmPresencaData.getId());
 					preparedStatement.setInt(2, oldPresenca.getJogadoresPresenca().get(i).getId_jogador());
 					preparedStatement.executeUpdate();
 					// Log in history
-					registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+					registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 							"Jogador removido: " + oldPresenca.getJogadoresPresenca().get(i).getNome_jogador());
 				}
 			}
@@ -766,25 +784,210 @@ public class PresencaHelper {
 					preparedStatement.setInt(2, oldPresenca.getStaffPresenca().get(i).getid_staff());
 					preparedStatement.executeUpdate();
 					// Log in history
-					registaHistorico(parmPresencaData.getId(), parmIdUtilizador,
+					registaHistorico(conn, parmPresencaData.getId(), parmIdUtilizador,
 							"Staff removido: " + oldPresenca.getStaffPresenca().get(i).getnome_staff());
 				}
 			}
 
-			dbUtils.closeConnection(conn);
+			gravaFisicos(conn, parmPresencaData.getId(), parmPresencaData.getJogadoresPresenca(), fisicosGravados,
+					parmIdUtilizador, rotulosFisicos(parmFisicos));
+
+			conn.commit();
 			return true;
 
-		} catch (SQLException e) {
+		} catch (SQLException | RuntimeException e) {
 			if (conn != null) {
 				try {
+					conn.rollback();
+				} catch (Exception ex) {
+					// ignore
+				}
+			}
+			if (e instanceof RuntimeException) {
+				throw (RuntimeException) e; // 400 da validacao dos fisicos
+			}
+			e.printStackTrace();
+			return false;
+		} finally {
+			if (conn != null) {
+				try {
+					conn.setAutoCommit(true);
 					dbUtils.closeConnection(conn);
 				} catch (Exception ex) {
 					// ignore
 				}
 			}
-			return false;
 		}
 
+	}
+
+	/** presenca-fisico: estados aceites num fisico. */
+	static final Set<String> ESTADOS_FISICO = Set.of("Presente", "Ausente (Avisou)", "Ausente (Não Avisou)", "Lesão");
+
+	private static String chaveFisico(int parmIdJogador, int parmIdFisico) {
+		return parmIdJogador + "_" + parmIdFisico;
+	}
+
+	/** Estados de fisico gravados, por idJogador_idFisico -> {estado, motivo}. */
+	private static Map<String, String[]> leFisicosGravados(Connection conn, int parmIdPresenca) throws SQLException {
+		PreparedStatement ps = conn
+				.prepareStatement("select id_jogador, id_treino, estado, motivo from presenca_fisico where id_presenca = ?");
+		ps.setInt(1, parmIdPresenca);
+		ResultSet rs = ps.executeQuery();
+		Map<String, String[]> gravados = new HashMap<>();
+		while (rs.next()) {
+			gravados.put(chaveFisico(rs.getInt(1), rs.getInt(2)), new String[] { rs.getString(3), rs.getString(4) });
+		}
+		return gravados;
+	}
+
+	private static Map<Integer, String> rotulosFisicos(List<Map<String, Object>> parmFisicos) {
+		Map<Integer, String> rotulos = new HashMap<>();
+		if (parmFisicos != null) {
+			for (Map<String, Object> f : parmFisicos) {
+				rotulos.put((Integer) f.get("idFisico"), "Físico " + f.get("horaInicio"));
+			}
+		}
+		return rotulos;
+	}
+
+	/**
+	 * presenca-fisico: so jogadores com fisicos != null. Cada fisico tem de estar ligado ao
+	 * treino da presenca, o jogador tem de o fazer (ou ja ter estado gravado), estado
+	 * conhecido, motivo ate 100 e sem repetidos. Qualquer falha: 400, nada gravado.
+	 */
+	static void validaFisicos(List<PresencaJogadorData> parmJogadores, List<Map<String, Object>> parmFisicos,
+			Map<String, String[]> parmGravados) {
+		if (parmJogadores == null) {
+			return;
+		}
+		Map<Integer, Set<Integer>> participantes = new HashMap<>();
+		if (parmFisicos != null) {
+			for (Map<String, Object> f : parmFisicos) {
+				@SuppressWarnings("unchecked")
+				List<Integer> part = (List<Integer>) f.get("participantes");
+				participantes.put((Integer) f.get("idFisico"), new HashSet<>(part));
+			}
+		}
+		for (PresencaJogadorData j : parmJogadores) {
+			if (j == null || j.getFisicos() == null) {
+				continue;
+			}
+			Set<Integer> vistos = new HashSet<>();
+			for (PresencaJogadorFisicoData f : j.getFisicos()) {
+				if (f == null || !participantes.containsKey(f.getIdFisico())) {
+					throw new PedidoInvalidoException("Treino físico inválido: " + (f == null ? "" : f.getIdFisico()));
+				}
+				if (!participantes.get(f.getIdFisico()).contains(j.getId_jogador())
+						&& !parmGravados.containsKey(chaveFisico(j.getId_jogador(), f.getIdFisico()))) {
+					throw new PedidoInvalidoException(
+							"O jogador " + j.getId_jogador() + " não faz o físico " + f.getIdFisico() + ".");
+				}
+				if (f.getEstado() == null || !ESTADOS_FISICO.contains(f.getEstado())) {
+					throw new PedidoInvalidoException("Estado do físico inválido: " + f.getEstado());
+				}
+				if (f.getMotivo() != null && f.getMotivo().length() > 100) {
+					throw new PedidoInvalidoException("O motivo tem no máximo 100 caracteres.");
+				}
+				if (!vistos.add(f.getIdFisico())) {
+					throw new PedidoInvalidoException("Físico repetido para o jogador " + j.getId_jogador() + ".");
+				}
+			}
+		}
+	}
+
+	/**
+	 * presenca-fisico: para cada jogador com fisicos != null, a lista substitui os estados
+	 * gravados. Com parmIdUtilizador, as diferencas vao para o historico. Sem commit.
+	 */
+	static void gravaFisicos(Connection conn, int parmIdPresenca, List<PresencaJogadorData> parmJogadores,
+			Map<String, String[]> parmGravados, Integer parmIdUtilizador, Map<Integer, String> parmRotulos)
+			throws SQLException {
+		if (parmJogadores == null) {
+			return;
+		}
+		PreparedStatement psApaga = conn
+				.prepareStatement("delete from presenca_fisico where id_presenca = ? and id_jogador = ?");
+		PreparedStatement psInsere = conn.prepareStatement(
+				"insert into presenca_fisico(id_presenca, id_treino, id_jogador, estado, motivo) values (?,?,?,?,?)");
+		for (PresencaJogadorData j : parmJogadores) {
+			if (j.getFisicos() == null) {
+				continue;
+			}
+			psApaga.setInt(1, parmIdPresenca);
+			psApaga.setInt(2, j.getId_jogador());
+			psApaga.executeUpdate();
+			Map<Integer, String> novos = new HashMap<>();
+			for (PresencaJogadorFisicoData f : j.getFisicos()) {
+				String motivo = f.getMotivo() == null ? "" : f.getMotivo();
+				psInsere.setInt(1, parmIdPresenca);
+				psInsere.setInt(2, f.getIdFisico());
+				psInsere.setInt(3, j.getId_jogador());
+				psInsere.setString(4, f.getEstado());
+				psInsere.setString(5, motivo);
+				psInsere.executeUpdate();
+				novos.put(f.getIdFisico(), textoFisico(f.getEstado(), motivo));
+			}
+			if (parmIdUtilizador == null) {
+				continue;
+			}
+			Map<Integer, String> antigos = new HashMap<>();
+			for (Map.Entry<String, String[]> g : parmGravados.entrySet()) {
+				if (g.getKey().startsWith(j.getId_jogador() + "_")) {
+					antigos.put(Integer.valueOf(g.getKey().substring(g.getKey().indexOf('_') + 1)),
+							textoFisico(g.getValue()[0], g.getValue()[1]));
+				}
+			}
+			Set<Integer> ids = new java.util.TreeSet<>(antigos.keySet());
+			ids.addAll(novos.keySet());
+			for (Integer idFisico : ids) {
+				String antes = antigos.getOrDefault(idFisico, "—");
+				String depois = novos.getOrDefault(idFisico, "—");
+				if (!antes.equals(depois)) {
+					registaHistorico(conn, parmIdPresenca, parmIdUtilizador,
+							parmRotulos.getOrDefault(idFisico, "Físico") + " | " + j.getNome_jogador() + ": " + antes
+									+ " => " + depois);
+				}
+			}
+		}
+	}
+
+	private static String textoFisico(String parmEstado, String parmMotivo) {
+		return parmMotivo == null || parmMotivo.isEmpty() ? parmEstado : parmEstado + " (" + parmMotivo + ")";
+	}
+
+	/** Le os estados dos fisicos das presencas indicadas e junta-os aos jogadores (lista vazia se nao houver). */
+	private static void juntaFisicos(Connection conn, List<PresencaData> parmPresencas) throws SQLException {
+		Map<String, PresencaJogadorData> porChave = new HashMap<>();
+		List<Integer> ids = new ArrayList<>();
+		for (PresencaData p : parmPresencas) {
+			if (p == null) {
+				continue;
+			}
+			ids.add(p.getId());
+			for (PresencaJogadorData j : p.getJogadoresPresenca()) {
+				j.setFisicos(new ArrayList<>());
+				porChave.put(p.getId() + "_" + j.getId_jogador(), j);
+			}
+		}
+		if (ids.isEmpty()) {
+			return;
+		}
+		PreparedStatement ps = conn.prepareStatement("select pf.id_presenca, pf.id_jogador, pf.id_treino, f.hora_inicio, "
+				+ "pf.estado, pf.motivo from presenca_fisico pf inner join treino f on f.id = pf.id_treino "
+				+ "where pf.id_presenca in (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?"))
+				+ ") order by f.hora_inicio");
+		for (int i = 0; i < ids.size(); i++) {
+			ps.setInt(i + 1, ids.get(i));
+		}
+		ResultSet rs = ps.executeQuery();
+		while (rs.next()) {
+			PresencaJogadorData j = porChave.get(rs.getInt(1) + "_" + rs.getInt(2));
+			if (j != null) {
+				j.getFisicos().add(new PresencaJogadorFisicoData(rs.getInt(3), rs.getString(5), rs.getString(6),
+						rs.getString(4)));
+			}
+		}
 	}
 
 	/**
@@ -829,6 +1032,10 @@ public class PresencaHelper {
 			psHistorico.setInt(1, parmIdPresenca);
 			psHistorico.executeUpdate();
 			psHistorico.close();
+
+			PreparedStatement psFisico = conn.prepareStatement("delete from presenca_fisico where id_presenca = ?");
+			psFisico.setInt(1, parmIdPresenca);
+			psFisico.executeUpdate();
 
 			// apagar os jogadores associados à ficha de presencas
 			PreparedStatement psJogadores = conn
@@ -875,18 +1082,13 @@ public class PresencaHelper {
 		return false;
 	}
 
-	private void registaHistorico(int idPresenca, int idUtilizador, String alteracao) throws SQLException {
-
-		try (Connection conn = dbUtils.getConnection()) {
-			PreparedStatement preparedStatement = conn
-					.prepareStatement("insert presencas_historico values (?, now(), ?, ?)");
-
-			preparedStatement.setInt(1, idPresenca);
-			preparedStatement.setInt(2, idUtilizador);
-			preparedStatement.setString(3, alteracao);
-			preparedStatement.executeUpdate();
-		}
-
+	private static void registaHistorico(Connection conn, int idPresenca, int idUtilizador, String alteracao)
+			throws SQLException {
+		PreparedStatement preparedStatement = conn.prepareStatement("insert presencas_historico values (?, now(), ?, ?)");
+		preparedStatement.setInt(1, idPresenca);
+		preparedStatement.setInt(2, idUtilizador);
+		preparedStatement.setString(3, alteracao);
+		preparedStatement.executeUpdate();
 	}
 
 	public void sendEmailPresencaRegisto(PresencaData parmPresencaData, String parmTenantId) {
@@ -952,6 +1154,27 @@ public class PresencaHelper {
 							? " | Motivo: " + jogador.getMotivo()
 							: "")
 					+ "</div>";
+		}
+
+		// presenca-fisico: ausentes em cada fisico, so nomes (sem motivos)
+		if (parmPresencaData.getFisicos() != null) {
+			for (Map<String, Object> f : parmPresencaData.getFisicos()) {
+				List<String> ausentes = new ArrayList<>();
+				for (PresencaJogadorData jogador : parmPresencaData.getJogadoresPresenca()) {
+					if (jogador.getFisicos() == null) {
+						continue;
+					}
+					for (PresencaJogadorFisicoData jf : jogador.getFisicos()) {
+						if (jf.getIdFisico() == (Integer) f.get("idFisico") && jf.getEstado().startsWith("Ausente")) {
+							ausentes.add(jogador.getNome_jogador());
+						}
+					}
+				}
+				if (!ausentes.isEmpty()) {
+					htmlCorpo += "<p><strong>Físico " + f.get("horaInicio") + "</strong> – ausentes: "
+							+ String.join(", ", ausentes) + "</p>";
+				}
+			}
 		}
 
 		htmlCorpo += "</div>"

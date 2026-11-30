@@ -40,6 +40,9 @@ public class PresencaWS {
 	private PresencaHelper presencaHelper;
 
 	@Autowired
+	private sm.core.helper.MicroCicloHelper microCicloHelper;
+
+	@Autowired
 	private LoginHelper loginHelper;
 
 	@Autowired
@@ -102,7 +105,7 @@ public class PresencaWS {
 		
 		Identidade identidade = Identidade.de(request);
 		resultado = presencaHelper.updatePresenca(presencaData, Integer.parseInt(idUtilizador),
-				!podeClassificar(identidade));
+				!podeClassificar(identidade), microCicloHelper.fisicosDaPresenca(presencaData.getId()));
 
 		ObjectMapper mapper = new ObjectMapper();
 
@@ -345,6 +348,9 @@ public class PresencaWS {
 		log.info("getPresencasbyId | id:" + id);
 
 		PresencaData presenca = presencaHelper.loadPresencasbyID(Integer.parseInt(id));
+		if (presenca != null) {
+			presenca.setFisicos(microCicloHelper.fisicosDaPresenca(presenca.getId()));
+		}
 
 		ObjectMapper mapper = new ObjectMapper();
 

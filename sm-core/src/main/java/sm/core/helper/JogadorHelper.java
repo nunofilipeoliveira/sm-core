@@ -99,6 +99,25 @@ public class JogadorHelper {
 
 			}
 
+			// presenca-fisico: faltas/lesao nos fisicos ligados (hora = inicio do fisico)
+			preparedStatement = conn.prepareStatement("select j.id, j.nome, ee.id, ee.nome, pf.estado, pf.motivo, "
+					+ "p.`data`, f.hora_inicio from presenca_fisico pf "
+					+ "inner join presenca_jogador pj on pj.id_presenca = pf.id_presenca and pj.id_jogador = pf.id_jogador "
+					+ "inner join jogador j on j.id = pf.id_jogador inner join presencas p on p.id = pf.id_presenca "
+					+ "inner join treino f on f.id = pf.id_treino inner join escalao_epoca ee on ee.id = p.id_equipa "
+					+ "inner join epoca e on e.id = ee.id_epoca "
+					+ "where e.estado = 1 and (pf.estado like 'Ausente%' or pf.estado like 'Lesão') and pf.id_jogador = ?");
+			preparedStatement.setInt(1, parmId);
+			rs = preparedStatement.executeQuery();
+			while (rs.next()) {
+				tmpFalta = new FichaJogadorPresencasData(rs.getInt(1), rs.getString(2), rs.getInt(3), rs.getString(4),
+						rs.getString(5), rs.getString(6), rs.getInt(7), rs.getString(8));
+				tmpFalta.setTipo("FISICO");
+				faltas.add(tmpFalta);
+			}
+			faltas.sort(java.util.Comparator.comparingInt(FichaJogadorPresencasData::getData)
+					.thenComparing(FichaJogadorPresencasData::getHora, java.util.Comparator.nullsFirst(String::compareTo)));
+
 			return faltas;
 
 		} catch (SQLException e) {

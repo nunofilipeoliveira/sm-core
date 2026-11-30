@@ -8,6 +8,11 @@ public class PresencaJogadorData {
 	private String motivo;
 	// Classificação de desempenho do atleta no treino (1 a 5 estrelas). Null se ainda não avaliado.
 	private Integer classificacao;
+	/** presenca-fisico: estados nos fisicos ligados; null num pedido = nao mexer nos gravados */
+	private java.util.ArrayList<PresencaJogadorFisicoData> fisicos;
+
+	public java.util.ArrayList<PresencaJogadorFisicoData> getFisicos() { return fisicos; }
+	public void setFisicos(java.util.ArrayList<PresencaJogadorFisicoData> fisicos) { this.fisicos = fisicos; }
 
 	/**
 	 * Construtor por omissão. Necessário para o Jackson conseguir desserializar o

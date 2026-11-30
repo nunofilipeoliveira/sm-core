@@ -4601,30 +4601,59 @@ public class MicroCicloHelper {
 			resultado.put("presenca", presenca);
 			resultado.put("idPresencaManual", rsManual.next() ? rsManual.getInt(1) : null);
 			resultado.put("indisponiveis", indisponiveis);
-			// v7 (R199): participantes de cada fisico, so informativo (a presenca e uma por sessao)
-			List<FisicoStaffData> fisicos = fisicosDe(conn, parmIdentidade.getTenantId(), t.d.getId());
-			List<Integer> idsFisicos = new ArrayList<>();
-			for (FisicoStaffData f : fisicos) {
-				idsFisicos.add(f.getId());
-			}
-			Map<Integer, Set<Integer>> excluidos = excluidosDe(conn, parmIdentidade.getTenantId(), idsFisicos);
-			List<Map<String, Object>> listaFisicos = new ArrayList<>();
-			for (FisicoStaffData f : fisicos) {
-				List<Integer> part = new ArrayList<>();
-				for (Integer idJogador : convocados) {
-					if (!excluidos.getOrDefault(f.getId(), Set.of()).contains(idJogador)) {
-						part.add(idJogador);
-					}
-				}
-				Map<String, Object> item = new LinkedHashMap<>();
-				item.put("idFisico", f.getId());
-				item.put("horas", intervalo(f));
-				item.put("posicao", f.getPosicao());
-				item.put("participantes", part);
-				listaFisicos.add(item);
-			}
-			resultado.put("fisicos", listaFisicos);
+			resultado.put("fisicos", fisicosDaSessao(conn, parmIdentidade.getTenantId(), t.d.getId(), convocados));
 			return resultado;
+		});
+	}
+
+	/**
+	 * presenca-fisico: fisicos ligados ao principal com os participantes (convocados nao
+	 * excluidos) e os excluidos. Chaves: idFisico, horaInicio, horas, posicao, participantes, excluidos.
+	 */
+	private List<Map<String, Object>> fisicosDaSessao(Connection conn, int parmTenantId, int parmIdPrincipal,
+			Set<Integer> parmConvocados) throws SQLException {
+		List<FisicoStaffData> fisicos = fisicosDe(conn, parmTenantId, parmIdPrincipal);
+		List<Integer> idsFisicos = new ArrayList<>();
+		for (FisicoStaffData f : fisicos) {
+			idsFisicos.add(f.getId());
+		}
+		Map<Integer, Set<Integer>> excluidos = excluidosDe(conn, parmTenantId, idsFisicos);
+		List<Map<String, Object>> listaFisicos = new ArrayList<>();
+		for (FisicoStaffData f : fisicos) {
+			List<Integer> part = new ArrayList<>();
+			List<Integer> fora = new ArrayList<>();
+			for (Integer idJogador : new java.util.TreeSet<>(parmConvocados)) {
+				(excluidos.getOrDefault(f.getId(), Set.of()).contains(idJogador) ? fora : part).add(idJogador);
+			}
+			Map<String, Object> item = new LinkedHashMap<>();
+			item.put("idFisico", f.getId());
+			item.put("horaInicio", f.getHoraInicio());
+			item.put("horas", intervalo(f));
+			item.put("posicao", f.getPosicao());
+			item.put("participantes", part);
+			item.put("excluidos", fora);
+			listaFisicos.add(item);
+		}
+		return listaFisicos;
+	}
+
+	/** presenca-fisico: fisicos do treino ligado a uma presenca (lista vazia se nao houver). */
+	public List<Map<String, Object>> fisicosDaPresenca(int parmIdPresenca) {
+		return leitura("fisicosDaPresenca", conn -> {
+			PreparedStatement ps = conn.prepareStatement("select t.id, m.tenant_id from treino t "
+					+ "inner join micro_ciclo m on m.id = t.id_micro_ciclo where t.id_presenca = ?");
+			ps.setInt(1, parmIdPresenca);
+			ResultSet rs = ps.executeQuery();
+			if (!rs.next()) {
+				return new ArrayList<Map<String, Object>>();
+			}
+			int tenant = rs.getInt(2);
+			Treino t = carregaTreino(conn, rs.getInt(1), tenant);
+			Set<Integer> convocados = new HashSet<>();
+			for (TreinoConvocadoData c : convocatoriaEfetiva(conn, t)) {
+				convocados.add(c.getIdJogador());
+			}
+			return fisicosDaSessao(conn, tenant, t.d.getId(), convocados);
 		});
 	}
 
@@ -4722,9 +4751,17 @@ public class MicroCicloHelper {
 				parmPresenca.setStaffPresenca(new ArrayList<>());
 			}
 			validaCorpoPresenca(conn, parmPresenca, tenant);
+			Set<Integer> convocados = new HashSet<>();
+			for (TreinoConvocadoData c : convocatoriaEfetiva(conn, t)) {
+				convocados.add(c.getIdJogador());
+			}
+			List<Map<String, Object>> fisicos = fisicosDaSessao(conn, tenant, t.d.getId(), convocados);
+			PresencaHelper.validaFisicos(parmPresenca.getJogadoresPresenca(), fisicos, Map.of());
+			parmPresenca.setFisicos(fisicos);
 			PresencaHelper.limpaClassificacoes(permissaoHelper.tem(parmIdentidade, PermissaoHelper.VER_PERFORMANCE),
 					parmPresenca); // Q10
 			int id = presencaHelper.inserePresenca(conn, parmPresenca);
+			PresencaHelper.gravaFisicos(conn, id, parmPresenca.getJogadoresPresenca(), Map.of(), null, null);
 			ligaTreino(conn, t.d.getId(), id);
 			historico(conn, t.d.getIdMicroCiclo(), t.d.getId(), parmIdentidade.getIdUtilizador(),
 					"Presença marcada (#" + id + ")");

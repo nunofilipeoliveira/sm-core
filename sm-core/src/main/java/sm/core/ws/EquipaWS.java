@@ -794,6 +794,7 @@ public class EquipaWS {
 		
 		ArrayList<FichaJogadorPresencasData> faltas = jogadorHelper.getFaltasByJogador(Integer.parseInt(id));
 		if (faltas != null && isAtleta(request)) {
+			faltas.removeIf(f -> "FISICO".equals(f.getTipo())); // presenca-fisico (D-H)
 			for (FichaJogadorPresencasData falta : faltas) {
 				falta.setMotivo(null);
 			}

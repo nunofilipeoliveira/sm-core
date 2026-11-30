@@ -10,6 +10,11 @@ public class FichaJogadorPresencasData {
 	private String motivo;
 	private int data;
 	private String hora;
+	/** presenca-fisico: null = pista; "FISICO" = falta ao fisico */
+	private String tipo;
+
+	public String getTipo() { return tipo; }
+	public void setTipo(String tipo) { this.tipo = tipo; }
 	public FichaJogadorPresencasData(int id_jogador, String nome_jogador, int id_equipa, String nome_escalao,
 			String estado, String motivo, int data, String hora) {
 		super();
