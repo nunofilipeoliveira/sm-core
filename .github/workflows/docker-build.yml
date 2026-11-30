@@ -1,9 +1,10 @@
 name: Build and Push Docker Image
 
 on:
-  push:
   workflow_dispatch:
-    branches: [ "master" ]   # ❗ Se você usar master, troque para "master"
+  push:
+    branches:
+      - master
 
 permissions:
   contents: write
