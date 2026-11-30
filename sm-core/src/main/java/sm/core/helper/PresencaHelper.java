@@ -405,15 +405,56 @@ public class PresencaHelper {
 
 	public boolean createPresenca(PresencaData parmPresencaData, String parmTenantId) {
 
+		Connection conn = null;
+		try {
+			conn = dbUtils.getConnection();
+			inserePresenca(conn, parmPresencaData);
+
+			// Indisponibilidades (Z15, R21): o email omite o motivo dos jogadores indisponiveis nessa data
+			java.util.List<Integer> idsJogadores = new java.util.ArrayList<>();
+			for (PresencaJogadorData jogador : parmPresencaData.getJogadoresPresenca()) {
+				idsJogadores.add(jogador.getId_jogador());
+			}
+			java.util.Set<Integer> semMotivo = IndisponibilidadeHelper.comIndisponibilidade(conn, idsJogadores,
+					parmPresencaData.getData());
+
+			dbUtils.closeConnection(conn);
+			conn = null; // to avoid closing again in catch
+
+			// enviar email de registo presenca
+			sendEmailPresencaRegisto(parmPresencaData, parmTenantId, false, semMotivo);
+
+			return true;
+
+		} catch (SQLException e) {
+			if (conn != null) {
+				try {
+					dbUtils.closeConnection(conn);
+				} catch (Exception ex) {
+					// ignore
+				}
+			}
+			return false;
+		}
+
+	}
+
+	/**
+	 * Insere a presença (cabeçalho, jogadores e staff) na ligação indicada, sem
+	 * commit nem email. Usado por createPresenca (autocommit) e pelo Micro Ciclo
+	 * (em transação, D19).
+	 *
+	 * @return o id da presença criada
+	 */
+	public int inserePresenca(Connection conn, PresencaData parmPresencaData) throws SQLException {
+
 		// Configuração de performance: se a equipa não permite o registo de
 		// classificações, as classificações recebidas são ignoradas.
 		if (!performanceHelper.permiteRegistoClassificacao(parmPresencaData.getId_escalao())) {
 			limparClassificacoes(parmPresencaData);
 		}
 
-		Connection conn = null;
-		try {
-			conn = dbUtils.getConnection();
+		{
 			PreparedStatement preparedStatement = conn.prepareStatement(
 					"insert into presencas(data, hora, id_equipa, datacriacao, utilizador_criacao)\r\n"
 							+ "values (?, ?, ?, NOW(), ?)",
@@ -463,23 +504,7 @@ public class PresencaHelper {
 
 			}
 
-			dbUtils.closeConnection(conn);
-			conn = null; // to avoid closing again in catch
-
-			// enviar email de registo presenca
-			sendEmailPresencaRegisto(parmPresencaData, parmTenantId);
-
-			return true;
-
-		} catch (SQLException e) {
-			if (conn != null) {
-				try {
-					dbUtils.closeConnection(conn);
-				} catch (Exception ex) {
-					// ignore
-				}
-			}
-			return false;
+			return parmPresencaData.getId();
 		}
 
 	}
@@ -489,7 +514,7 @@ public class PresencaHelper {
 	 * Utilizado quando a configuração da equipa não permite o registo de
 	 * classificações (performance_config.permitir_registo = 0).
 	 */
-	private void limparClassificacoes(PresencaData parmPresencaData) {
+	private static void limparClassificacoes(PresencaData parmPresencaData) {
 		if (parmPresencaData.getJogadoresPresenca() == null) {
 			return;
 		}
@@ -498,15 +523,39 @@ public class PresencaHelper {
 		}
 	}
 
-	public boolean updatePresenca(PresencaData parmPresencaData, Integer parmIdUtilizador) {
+	/** Q10: quem nao tem VER_PERFORMANCE nao regista classificacoes (limpa quando o primeiro parametro e false). */
+	public static void limpaClassificacoes(boolean parmPodeClassificar, PresencaData parmPresencaData) {
+		if (!parmPodeClassificar) {
+			limparClassificacoes(parmPresencaData);
+		}
+	}
 
-		// Configuração de performance: se a equipa não permite o registo de
-		// classificações, as classificações recebidas são ignoradas.
+	/**
+	 * @param parmMantemClassificacoes quem nao tem VER_PERFORMANCE (Q10): cada jogador fica com a
+	 *                                 classificacao gravada (os jogadores novos ficam sem classificacao)
+	 */
+	public boolean updatePresenca(PresencaData parmPresencaData, Integer parmIdUtilizador,
+			boolean parmMantemClassificacoes) {
+
+		PresencaData oldPresenca = loadPresencasbyID(parmPresencaData.getId());
+		if (parmMantemClassificacoes && parmPresencaData.getJogadoresPresenca() != null) {
+			for (PresencaJogadorData jogador : parmPresencaData.getJogadoresPresenca()) {
+				Integer gravada = null;
+				if (oldPresenca != null && oldPresenca.getJogadoresPresenca() != null) {
+					for (PresencaJogadorData antigo : oldPresenca.getJogadoresPresenca()) {
+						if (antigo.getId_jogador() == jogador.getId_jogador()) {
+							gravada = antigo.getClassificacao();
+						}
+					}
+				}
+				jogador.setClassificacao(gravada);
+			}
+		}
+		// D-H: depois de repor as gravadas. Configuração de performance: se a equipa não
+		// permite o registo de classificações, as classificações recebidas são ignoradas.
 		if (!performanceHelper.permiteRegistoClassificacao(parmPresencaData.getId_escalao())) {
 			limparClassificacoes(parmPresencaData);
 		}
-
-		PresencaData oldPresenca = loadPresencasbyID(parmPresencaData.getId());
 		Connection conn = null;
 
 		try {
@@ -746,13 +795,33 @@ public class PresencaHelper {
 	 * @param parmIdPresenca id da ficha de presenças a eliminar
 	 * @return true se a ficha foi eliminada, false caso contrário
 	 */
-	public boolean deletePresenca(int parmIdPresenca) {
+	public boolean deletePresenca(int parmIdPresenca, int parmIdUtilizador) {
 
 		Connection conn = null;
 
 		try {
 			conn = dbUtils.getConnection();
 			conn.setAutoCommit(false);
+
+			// Micro Ciclo (R18): o treino ligado volta a Aprovado, com historico. Lido antes
+			// do delete porque a FK ON DELETE SET NULL o desligaria sem registo.
+			PreparedStatement psTreinos = conn
+					.prepareStatement("select id, id_micro_ciclo from treino where id_presenca = ?");
+			psTreinos.setInt(1, parmIdPresenca);
+			ResultSet rsTreinos = psTreinos.executeQuery();
+			PreparedStatement psHistoricoTreino = conn.prepareStatement("insert into micro_ciclo_historico("
+					+ "id_micro_ciclo, id_treino, `data`, id_utilizador, alteracao) values (?, ?, now(), ?, ?)");
+			while (rsTreinos.next()) {
+				psHistoricoTreino.setInt(1, rsTreinos.getInt("id_micro_ciclo"));
+				psHistoricoTreino.setInt(2, rsTreinos.getInt("id"));
+				psHistoricoTreino.setInt(3, parmIdUtilizador);
+				psHistoricoTreino.setString(4, "Presença eliminada: o treino volta a Aprovado");
+				psHistoricoTreino.executeUpdate();
+			}
+			PreparedStatement psDesliga = conn
+					.prepareStatement("update treino set id_presenca = null, versao = versao + 1 where id_presenca = ?");
+			psDesliga.setInt(1, parmIdPresenca);
+			psDesliga.executeUpdate();
 
 			// apagar o historico da ficha de presencas
 			PreparedStatement psHistorico = conn
@@ -821,6 +890,20 @@ public class PresencaHelper {
 	}
 
 	public void sendEmailPresencaRegisto(PresencaData parmPresencaData, String parmTenantId) {
+		sendEmailPresencaRegisto(parmPresencaData, parmTenantId, false);
+	}
+
+	/**
+	 * @param parmSemMotivos decisao do dono: na presenca marcada a partir de um treino
+	 *                       o email nao leva os motivos (nem categoria nem texto)
+	 */
+	public void sendEmailPresencaRegisto(PresencaData parmPresencaData, String parmTenantId, boolean parmSemMotivos) {
+		sendEmailPresencaRegisto(parmPresencaData, parmTenantId, parmSemMotivos, java.util.Set.of());
+	}
+
+	/** @param parmSemMotivoJogadores indisponibilidades (Z15): jogadores cujo motivo nao vai no email */
+	public void sendEmailPresencaRegisto(PresencaData parmPresencaData, String parmTenantId, boolean parmSemMotivos,
+			java.util.Set<Integer> parmSemMotivoJogadores) {
 
 		String destinatario = "nunooliveira8@gmail.com"; // substituir pelo email real
 		String assunto = "Sports Manager - Registo de Presença";
@@ -864,7 +947,8 @@ public class PresencaHelper {
 			htmlCorpo += "<div class='player-card'>"
 					+ "<strong>" + jogador.getNome_jogador() + "</strong><br/>"
 					+ "Estado: " + jogador.getEstado()
-					+ (jogador.getMotivo() != null && !jogador.getMotivo().isEmpty()
+					+ (!parmSemMotivos && !parmSemMotivoJogadores.contains(jogador.getId_jogador())
+							&& jogador.getMotivo() != null && !jogador.getMotivo().isEmpty()
 							? " | Motivo: " + jogador.getMotivo()
 							: "")
 					+ "</div>";

@@ -20,13 +20,20 @@ import sm.core.data.PerformanceConfigData;
 import sm.core.data.PerformanceEquipaData;
 import sm.core.data.PerformanceResumoJogadorData;
 import sm.core.data.UtilizadorData;
+import jakarta.servlet.http.HttpServletRequest;
+import sm.core.helper.AutorizacaoHelper;
 import sm.core.helper.JogadorHelper;
 import sm.core.helper.LoginHelper;
 import sm.core.helper.PerformanceHelper;
+import sm.core.helper.PermissaoHelper;
+import sm.core.security.Identidade;
+import sm.core.security.TipoRecurso;
 
 /**
- * Endpoints de análise de Performance dos atletas nos treinos. Acesso restrito
- * a utilizadores com perfil ADMIN ou TREINADOR (validado em cada pedido).
+ * Endpoints de análise de Performance dos atletas nos treinos. Com identidade, acesso a
+ * quem tem a permissão VER_PERFORMANCE (gestao-perfis; nos 3 endpoints com permissão na
+ * regra, o interceptor já recusou com 403). Sem identidade (token ausente ou antigo, D-J),
+ * acesso restrito a ADMIN ou TREINADOR, lido da BD.
  */
 @RestController
 @RequestMapping("/sm")
@@ -43,7 +50,17 @@ public class PerformanceWS {
 	@Autowired
 	private JogadorHelper jogadorHelper;
 
-	private boolean temPermissao(int idUtilizador, int tenantId) {
+	@Autowired
+	private AutorizacaoHelper autorizacaoHelper;
+
+	@Autowired
+	private PermissaoHelper permissaoHelper;
+
+	private boolean podeVerPerformance(HttpServletRequest request, int idUtilizador, int tenantId) {
+		Identidade identidade = Identidade.de(request);
+		if (identidade != null) {
+			return permissaoHelper.tem(identidade, PermissaoHelper.VER_PERFORMANCE);
+		}
 		UtilizadorData utilizador = loginHelper.getUser(idUtilizador, tenantId);
 		if (utilizador == null || utilizador.getPerfil() == null) {
 			return false;
@@ -56,13 +73,14 @@ public class PerformanceWS {
 	@ResponseBody
 	public String getPerformanceEquipa(@PathVariable String idEquipa, @PathVariable String idUtilizador,
 			@PathVariable String tenantId, @RequestParam(required = false) Integer idJogador,
-			@RequestParam(required = false) Integer dataInicio, @RequestParam(required = false) Integer dataFim) {
+			@RequestParam(required = false) Integer dataInicio, @RequestParam(required = false) Integer dataFim,
+			HttpServletRequest request) {
 
 		log.info("PerformanceWS | getPerformanceEquipa | idEquipa:{} idUtilizador:{}", idEquipa, idUtilizador);
 
 		ObjectMapper mapper = new ObjectMapper();
 
-		if (!temPermissao(Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
+		if (!podeVerPerformance(request, Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
 			log.warn("PerformanceWS | getPerformanceEquipa | Utilizador {} sem permissão (requer ADMIN/TREINADOR)",
 					idUtilizador);
 			try {
@@ -104,13 +122,13 @@ public class PerformanceWS {
 	@ResponseBody
 	public String getPerformanceJogador(@PathVariable String idJogador, @PathVariable String idUtilizador,
 			@PathVariable String tenantId, @RequestParam(required = false) Integer dataInicio,
-			@RequestParam(required = false) Integer dataFim) {
+			@RequestParam(required = false) Integer dataFim, HttpServletRequest request) {
 
 		log.info("PerformanceWS | getPerformanceJogador | idJogador:{} idUtilizador:{}", idJogador, idUtilizador);
 
 		ObjectMapper mapper = new ObjectMapper();
 
-		if (!temPermissao(Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
+		if (!podeVerPerformance(request, Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
 			log.warn("PerformanceWS | getPerformanceJogador | Utilizador {} sem permissão (requer ADMIN/TREINADOR)",
 					idUtilizador);
 			try {
@@ -144,7 +162,7 @@ public class PerformanceWS {
 	@GetMapping("/performance/config/{idEquipa}/{idUtilizador}/{tenantId}")
 	@ResponseBody
 	public String getPerformanceConfig(@PathVariable String idEquipa, @PathVariable String idUtilizador,
-			@PathVariable String tenantId) {
+			@PathVariable String tenantId, HttpServletRequest request) {
 
 		log.info("PerformanceWS | getPerformanceConfig | idEquipa:{} idUtilizador:{}", idEquipa, idUtilizador);
 
@@ -153,7 +171,8 @@ public class PerformanceWS {
 		PerformanceConfigData config = new PerformanceConfigData();
 		config.setId_equipa(Integer.parseInt(idEquipa));
 
-		if (!temPermissao(Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
+		// D-C: sem VER_PERFORMANCE fica 200 com as flags a false (nao 403)
+		if (!podeVerPerformance(request, Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
 			log.warn("PerformanceWS | getPerformanceConfig | Utilizador {} sem permissão (requer ADMIN/TREINADOR)",
 					idUtilizador);
 			config.setPermitir_registo(false);
@@ -183,14 +202,16 @@ public class PerformanceWS {
 	@PutMapping("/performance/config/{idUtilizador}/{tenantId}")
 	@ResponseBody
 	public String gravarPerformanceConfig(@PathVariable String idUtilizador, @PathVariable String tenantId,
-			@RequestBody PerformanceConfigData parmConfig) {
+			@RequestBody PerformanceConfigData parmConfig, HttpServletRequest request) {
+
+		autorizacaoHelper.verificaCorpo(request, TipoRecurso.EQUIPA, parmConfig.getId_equipa());
 
 		log.info("PerformanceWS | gravarPerformanceConfig | idUtilizador:{} idEquipa:{}", idUtilizador,
 				parmConfig.getId_equipa());
 
 		ObjectMapper mapper = new ObjectMapper();
 
-		if (!temPermissao(Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
+		if (!podeVerPerformance(request, Integer.parseInt(idUtilizador), Integer.parseInt(tenantId))) {
 			log.warn("PerformanceWS | gravarPerformanceConfig | Utilizador {} sem permissão (requer ADMIN/TREINADOR)",
 					idUtilizador);
 			try {

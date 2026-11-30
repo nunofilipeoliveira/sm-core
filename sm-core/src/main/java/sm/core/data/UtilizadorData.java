@@ -8,6 +8,9 @@ public class UtilizadorData {
 	private String perfil;
 	private String email;
 	private String estado;
+	private Integer idJogador;
+	private Integer idStaff;
+	private java.sql.Timestamp ultimoAcesso;
 
 	public String getEstado() {
 		return estado;
@@ -65,6 +68,30 @@ public class UtilizadorData {
 
 	public void setEmail(String email) {
 		this.email = email;
+	}
+
+	public Integer getIdJogador() {
+		return idJogador;
+	}
+
+	public void setIdJogador(Integer idJogador) {
+		this.idJogador = idJogador;
+	}
+
+	public Integer getIdStaff() {
+		return idStaff;
+	}
+
+	public void setIdStaff(Integer idStaff) {
+		this.idStaff = idStaff;
+	}
+
+	public java.sql.Timestamp getUltimoAcesso() {
+		return ultimoAcesso;
+	}
+
+	public void setUltimoAcesso(java.sql.Timestamp ultimoAcesso) {
+		this.ultimoAcesso = ultimoAcesso;
 	}
 
 }

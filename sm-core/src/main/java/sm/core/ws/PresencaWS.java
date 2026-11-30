@@ -18,8 +18,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import sm.core.data.PresencaData;
 import sm.core.data.UtilizadorData;
+import jakarta.servlet.http.HttpServletRequest;
+import sm.core.helper.AutorizacaoHelper;
+import sm.core.helper.DashboardHelper;
 import sm.core.helper.LoginHelper;
+import sm.core.helper.PermissaoHelper;
 import sm.core.helper.PresencaHelper;
+import sm.core.security.AcessoNegadoException;
+import sm.core.security.Identidade;
+import sm.core.security.PedidoInvalidoException;
+import sm.core.security.TipoRecurso;
 
 @RestController
 @RequestMapping("/sm")
@@ -34,8 +42,24 @@ public class PresencaWS {
 	@Autowired
 	private LoginHelper loginHelper;
 
+	@Autowired
+	private AutorizacaoHelper autorizacaoHelper;
+
+	@Autowired
+	private PermissaoHelper permissaoHelper;
+
+	@Autowired
+	private DashboardHelper dashboardHelper;
+
+	/** Q10/D-J: sem identidade, como hoje (nao limpa). */
+	private boolean podeClassificar(Identidade parmIdentidade) {
+		return parmIdentidade == null || permissaoHelper.tem(parmIdentidade, PermissaoHelper.VER_PERFORMANCE);
+	}
+
 	@PutMapping("/presenca/{parmTenantId}")
-	public String createPresenca(@RequestBody PresencaData presencaData, @PathVariable String parmTenantId) {
+	public String createPresenca(@RequestBody PresencaData presencaData, @PathVariable String parmTenantId,
+			HttpServletRequest request) {
+		autorizacaoHelper.verificaCorpo(request, TipoRecurso.EQUIPA, presencaData.getId_escalao());
 		// Faz o login e obtem informação do utilizador
 
 		boolean resultado = false;
@@ -44,6 +68,7 @@ public class PresencaWS {
 		log.info("PresencaWS | createPresenca | Dia:" + presencaData.getData());
 
 	
+		PresencaHelper.limpaClassificacoes(podeClassificar(Identidade.de(request)), presencaData); // Q10
 		resultado = presencaHelper.createPresenca(presencaData, parmTenantId);
 
 		ObjectMapper mapper = new ObjectMapper();
@@ -64,7 +89,9 @@ public class PresencaWS {
 
 	@PutMapping("/updatepresenca/{idUtilizador}")
 	@ResponseBody
-	public String updatePresenca(@PathVariable String idUtilizador, @RequestBody PresencaData presencaData) {
+	public String updatePresenca(@PathVariable String idUtilizador, @RequestBody PresencaData presencaData,
+			HttpServletRequest request) {
+		autorizacaoHelper.verificaCorpo(request, TipoRecurso.PRESENCA, presencaData.getId());
 		// Faz o login e obtem informação do utilizador
 
 		boolean resultado = false;
@@ -73,7 +100,9 @@ public class PresencaWS {
 		log.info("PresencaWS | updatePresenca | IdPresenca:" + presencaData.getId());
 
 		
-		resultado = presencaHelper.updatePresenca(presencaData, Integer.parseInt(idUtilizador));
+		Identidade identidade = Identidade.de(request);
+		resultado = presencaHelper.updatePresenca(presencaData, Integer.parseInt(idUtilizador),
+				!podeClassificar(identidade));
 
 		ObjectMapper mapper = new ObjectMapper();
 
@@ -219,6 +248,29 @@ public class PresencaWS {
 
 	}
 
+	/**
+	 * dashboard-treinos (E1): sempre com identidade, tenant e equipa do tenant (Q15); a permissao
+	 * GERIR_PRESENCAS vem do interceptor. STAFF e ATLETA: 403.
+	 */
+	@PutMapping("/dashboard/resumoTreinos/{tenantId}/{idEquipa}/{periodo}")
+	@ResponseBody
+	public String resumoTreinos(@PathVariable String tenantId, @PathVariable String idEquipa,
+			@PathVariable String periodo, HttpServletRequest request) {
+		Identidade identidade = autorizacaoHelper.exigeIdentidade(request, MicroCicloWS.numero(tenantId, "Tenant"));
+		if (identidade.isStaff() || identidade.isAtleta()) {
+			throw new AcessoNegadoException();
+		}
+		int equipa = MicroCicloWS.numero(idEquipa, "Equipa");
+		if (!autorizacaoHelper.pertenceAoTenant(TipoRecurso.EQUIPA, equipa, identidade.getTenantId())) {
+			throw new AcessoNegadoException();
+		}
+		if (!DashboardHelper.PERIODOS.contains(periodo)) {
+			throw new PedidoInvalidoException("Período inválido.");
+		}
+		log.info("PresencaWS | dashboard/resumoTreinos | idEquipa:{} periodo:{}", equipa, periodo);
+		return MicroCicloWS.json(dashboardHelper.resumoTreinos(identidade, equipa, periodo), "dashboard/resumoTreinos");
+	}
+
 	@PutMapping("/getPresencaByDatas/{datas}")
 	@ResponseBody
 	public String getPresencasbyDatasID(@PathVariable String datas) {
@@ -343,9 +395,15 @@ public class PresencaWS {
 
 	@PutMapping("/eliminarPresenca/{parms}")
 	@ResponseBody
-	public String eliminarPresenca(@PathVariable String parms) {
+	public String eliminarPresenca(@PathVariable String parms, HttpServletRequest request) {
 
 		// parms = idPresenca_idUtilizador_tenantId
+
+		// D-D: com identidade, so o ADMIN (403 em qualquer authorization-mode)
+		Identidade identidadePedido = Identidade.de(request);
+		if (identidadePedido != null && !identidadePedido.isAdmin()) {
+			throw new AcessoNegadoException();
+		}
 
 		boolean resultado = false;
 
@@ -358,14 +416,26 @@ public class PresencaWS {
 		int idUtilizador = Integer.parseInt(tmpParms[1]);
 		int tenantId = Integer.parseInt(tmpParms[2]);
 
+		// revisao I1: com token v2, o utilizador e o tenant sao os do token (autor do
+		// historico do Micro Ciclo), nao os da rota
+		Identidade identidade = Identidade.de(request);
+		if (identidade != null) {
+			idUtilizador = identidade.getIdUtilizador();
+			tenantId = identidade.getTenantId();
+		}
+
 		// valida se o utilizador tem perfil de Administrador
 		UtilizadorData utilizador = loginHelper.getUser(idUtilizador, tenantId);
 
-		if (utilizador != null && "ADMIN".equalsIgnoreCase(utilizador.getPerfil())) {
+		if (!autorizacaoHelper.pertenceAoTenant(TipoRecurso.PRESENCA, idPresenca, tenantId)) {
+
+			log.warn("PresencaWS | eliminarPresenca | Presença:" + idPresenca + " não pertence ao tenant:" + tenantId);
+
+		} else if (utilizador != null && "ADMIN".equalsIgnoreCase(utilizador.getPerfil())) {
 
 			log.info("PresencaWS | eliminarPresenca | Utilizador com perfil ADMIN, a eliminar a ficha:" + idPresenca);
 
-			resultado = presencaHelper.deletePresenca(idPresenca);
+			resultado = presencaHelper.deletePresenca(idPresenca, idUtilizador);
 
 		} else {
 
