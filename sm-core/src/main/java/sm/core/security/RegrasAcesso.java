@@ -326,6 +326,13 @@ public final class RegrasAcesso {
         admin("/getAcessoStaff/{idStaff}/{parmTenantId}").tenant("parmTenantId")
                 .recurso(TipoRecurso.STAFF, "idStaff");
         admin("/getAcessoStaffs/{parmTenantId}").tenant("parmTenantId");
+        admin("/getFichasStaffAssociaveis/{parmTenantId}").tenant("parmTenantId");
+        admin("/previewAssociarContaStaff/{idStaff}/{idUtilizador}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.STAFF, "idStaff");
+        admin("/associarContaStaff/{idStaff}/{idUtilizador}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.STAFF, "idStaff");
+        admin("/desassociarContaStaff/{idUtilizador}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.UTILIZADOR, "idUtilizador");
         admin("/cancelarConvite/{parmTenantId}").tenant("parmTenantId");
         admin("/reenviarConvite/{parmTenantId}").tenant("parmTenantId");
         admin("/getcode/{parmCode}");

@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.servlet.http.HttpServletRequest;
 import sm.core.data.AcessoAtletaData;
+import sm.core.data.AssociacaoStaffData;
 import sm.core.data.ConviteAtletaData;
 import sm.core.data.ConviteStaffData;
 import sm.core.data.EscalaoData;
@@ -617,10 +618,70 @@ public class LoginWS {
 	}
 
 	/** ADMIN do tenant, em qualquer modo (alem da regra admin da matriz). */
-	private void exigeAdmin(HttpServletRequest parmRequest, int parmTenantId) {
-		if (!autorizacaoHelper.exigeIdentidade(parmRequest, parmTenantId).isAdmin()) {
+	private Identidade exigeAdmin(HttpServletRequest parmRequest, int parmTenantId) {
+		Identidade identidade = autorizacaoHelper.exigeIdentidade(parmRequest, parmTenantId);
+		if (!identidade.isAdmin()) {
 			throw new AcessoNegadoException();
 		}
+		return identidade;
+	}
+
+	private String json(Object parmValor, String parmMetodo) {
+		try {
+			return new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(parmValor);
+		} catch (JsonProcessingException e) {
+			log.error("LoginWS | " + parmMetodo + " | Error End", e);
+			return "";
+		}
+	}
+
+	@PutMapping("/getFichasStaffAssociaveis/{parmTenantId}")
+	@ResponseBody
+	public String getFichasStaffAssociaveis(@PathVariable String parmTenantId, HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		return json(loginHelper.getFichasStaffAssociaveis(tenantId), "getFichasStaffAssociaveis");
+	}
+
+	@PutMapping("/previewAssociarContaStaff/{idStaff}/{idUtilizador}/{parmTenantId}")
+	@ResponseBody
+	public String previewAssociarContaStaff(@PathVariable String idStaff, @PathVariable String idUtilizador,
+			@PathVariable String parmTenantId, HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		return json(loginHelper.previewAssociarContaStaff(Integer.parseInt(idStaff), Integer.parseInt(idUtilizador),
+				tenantId), "previewAssociarContaStaff");
+	}
+
+	@PutMapping("/associarContaStaff/{idStaff}/{idUtilizador}/{parmTenantId}")
+	@ResponseBody
+	public String associarContaStaff(@PathVariable String idStaff, @PathVariable String idUtilizador,
+			@PathVariable String parmTenantId, HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		Identidade admin = exigeAdmin(request, tenantId);
+		AssociacaoStaffData r = loginHelper.associarContaStaff(Integer.parseInt(idStaff),
+				Integer.parseInt(idUtilizador), tenantId);
+		if (r != null) {
+			log.info("LoginWS | associarContaStaff | AUDITORIA | admin=" + admin.getIdUtilizador() + " tenant="
+					+ tenantId + " conta=" + idUtilizador + " staff=" + idStaff + " perfil=" + r.perfilAntes + "->"
+					+ r.perfilDepois);
+		}
+		return json(r, "associarContaStaff");
+	}
+
+	@PutMapping("/desassociarContaStaff/{idUtilizador}/{parmTenantId}")
+	@ResponseBody
+	public String desassociarContaStaff(@PathVariable String idUtilizador, @PathVariable String parmTenantId,
+			HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		Identidade admin = exigeAdmin(request, tenantId);
+		AssociacaoStaffData r = loginHelper.desassociarContaStaff(Integer.parseInt(idUtilizador), tenantId);
+		if (r != null) {
+			log.info("LoginWS | desassociarContaStaff | AUDITORIA | admin=" + admin.getIdUtilizador() + " tenant="
+					+ tenantId + " conta=" + idUtilizador + " staff=" + r.idStaff + " perfil=" + r.perfilAntes + "->"
+					+ r.perfilDepois);
+		}
+		return json(r, "desassociarContaStaff");
 	}
 
 	@PutMapping("/convidarStaff/{parmTenantId}")

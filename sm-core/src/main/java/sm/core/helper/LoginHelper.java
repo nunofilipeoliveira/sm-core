@@ -6,7 +6,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -19,6 +21,7 @@ import org.springframework.web.util.HtmlUtils;
 import sm.core.config.Auth;
 import sm.core.config.SecurityProperties;
 import sm.core.data.AcessoAtletaData;
+import sm.core.data.AssociacaoStaffData;
 import sm.core.data.ConviteAtletaData;
 import sm.core.data.ConviteStaffData;
 import sm.core.data.EscalaoData;
@@ -746,15 +749,289 @@ public class LoginHelper {
 		preparedStatement.setInt(1, parmIdStaff);
 		preparedStatement.setInt(2, parmTenantID);
 		ResultSet rs = preparedStatement.executeQuery();
-		String perfil = null;
+		ArrayList<String> tipos = new ArrayList<>();
 		while (rs.next()) {
-			String funcao = CampoImportacao.funcao(rs.getString("tipo"));
+			tipos.add(rs.getString("tipo"));
+		}
+		return perfilDasFuncoes(tipos);
+	}
+
+	/** TREINADOR se alguma funcao for Treinador ou T-adjunto, STAFF nos outros casos, null sem funcoes. */
+	private static String perfilDasFuncoes(Collection<String> parmTipos) {
+		String perfil = null;
+		for (String tipo : parmTipos) {
+			String funcao = CampoImportacao.funcao(tipo);
 			if ("Treinador".equals(funcao) || "T-adjunto".equals(funcao)) {
 				return Identidade.PERFIL_TREINADOR;
 			}
 			perfil = Identidade.PERFIL_STAFF;
 		}
 		return perfil;
+	}
+
+	/**
+	 * Fichas de staff ativas do tenant sem conta e sem convite pendente, com as funcoes na
+	 * epoca ativa e o perfil que a conta teria (null sem equipa na epoca ativa).
+	 */
+	public ArrayList<AssociacaoStaffData> getFichasStaffAssociaveis(int parmTenantID) {
+		ArrayList<AssociacaoStaffData> lista = new ArrayList<>();
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement ps = conn.prepareStatement("select s.id, "
+					+ "case when s.id_jogador <> '0' and j.id is not null then j.nome else s.nome end nome, "
+					+ "case when s.id_jogador <> '0' and j.id is not null then j.email else s.email end email "
+					+ "from staff s left join jogador j on j.id=s.id_jogador "
+					+ "where s.tenant_id=? and s.estado='1' "
+					+ "and not exists (select 1 from utilizadores u where u.id_staff=s.id) "
+					+ "and not exists (select 1 from utilizadores_ativar ua where ua.id_staff=s.id and ua.estado='0') "
+					+ "order by 2");
+			ps.setInt(1, parmTenantID);
+			ResultSet rs = ps.executeQuery();
+			Map<Integer, AssociacaoStaffData> porId = new LinkedHashMap<>();
+			while (rs.next()) {
+				AssociacaoStaffData d = new AssociacaoStaffData();
+				d.idStaff = rs.getInt("id");
+				d.nomeStaff = rs.getString("nome");
+				d.emailStaff = rs.getString("email");
+				porId.put(d.idStaff, d);
+			}
+
+			ps = conn.prepareStatement("select ees.id_staff, ees.tipo from escalao_epoca_staff ees "
+					+ "inner join escalao_epoca ee on ee.id=ees.id_escalao_epoca "
+					+ "inner join epoca e on e.id=ee.id_epoca where e.estado='1' and e.tenant_id=?");
+			ps.setInt(1, parmTenantID);
+			rs = ps.executeQuery();
+			Map<Integer, ArrayList<String>> tipos = new LinkedHashMap<>();
+			while (rs.next()) {
+				tipos.computeIfAbsent(rs.getInt("id_staff"), k -> new ArrayList<>()).add(rs.getString("tipo"));
+			}
+			for (AssociacaoStaffData d : porId.values()) {
+				ArrayList<String> t = tipos.getOrDefault(d.idStaff, new ArrayList<>());
+				d.funcoes = funcoesTexto(t);
+				d.perfilDepois = perfilDasFuncoes(t);
+				lista.add(d);
+			}
+		} catch (SQLException e) {
+			log.error("Erro em getFichasStaffAssociaveis: " + e.getMessage(), e);
+		}
+		return lista;
+	}
+
+	private static String funcoesTexto(Collection<String> parmTipos) {
+		LinkedHashSet<String> funcoes = new LinkedHashSet<>();
+		for (String tipo : parmTipos) {
+			String funcao = CampoImportacao.funcao(tipo);
+			funcoes.add(funcao != null ? funcao : tipo);
+		}
+		return String.join(", ", funcoes);
+	}
+
+	private static final String SQL_EQUIPAS = "select distinct es.nome, e.descritivo, e.anoinicio from %s x "
+			+ "inner join escalao_epoca ee on ee.id=x.id_escalao_epoca inner join escalao es on es.id=ee.id_escalao "
+			+ "inner join epoca e on e.id=ee.id_epoca where x.%s=? order by e.anoinicio desc, es.nome";
+
+	private static ArrayList<String> equipas(Connection conn, String parmTabela, String parmColuna, int parmId)
+			throws SQLException {
+		PreparedStatement ps = conn.prepareStatement(String.format(SQL_EQUIPAS, parmTabela, parmColuna));
+		ps.setInt(1, parmId);
+		ResultSet rs = ps.executeQuery();
+		ArrayList<String> lista = new ArrayList<>();
+		while (rs.next()) {
+			lista.add(rs.getString("nome") + " (" + rs.getString("descritivo") + ")");
+		}
+		return lista;
+	}
+
+	/**
+	 * Validacoes da associacao conta -> ficha de staff (partilhadas pela pre-visualizacao e
+	 * pela associacao) e o que vai acontecer a conta.
+	 *
+	 * @throws AcessoNegadoException ficha ou conta inexistente ou de outro tenant
+	 * @throws ConflitoException as recusas de R15
+	 */
+	private AssociacaoStaffData validaAssociacao(Connection conn, int parmIdStaff, int parmIdUtilizador,
+			int parmTenantID) throws SQLException {
+		PreparedStatement ps = conn.prepareStatement(
+				"select case when s.id_jogador <> '0' and j.id is not null then j.nome else s.nome end nome, s.estado "
+						+ "from staff s left join jogador j on j.id=s.id_jogador where s.id=? and s.tenant_id=?");
+		ps.setInt(1, parmIdStaff);
+		ps.setInt(2, parmTenantID);
+		ResultSet rs = ps.executeQuery();
+		if (!rs.next()) {
+			throw new AcessoNegadoException();
+		}
+		AssociacaoStaffData d = new AssociacaoStaffData();
+		d.idStaff = parmIdStaff;
+		d.idUtilizador = parmIdUtilizador;
+		d.nomeStaff = rs.getString("nome");
+		String estadoStaff = rs.getString("estado");
+
+		ps = conn.prepareStatement("select perfil, id_staff, id_jogador from utilizadores "
+				+ "where id=? and tenant_id=? and estado in ('0','1','2')");
+		ps.setInt(1, parmIdUtilizador);
+		ps.setInt(2, parmTenantID);
+		rs = ps.executeQuery();
+		if (!rs.next()) {
+			throw new AcessoNegadoException();
+		}
+		String perfil = rs.getString("perfil");
+		Integer idStaffConta = getInteger(rs, "id_staff");
+		Integer idJogadorConta = getInteger(rs, "id_jogador");
+
+		if (!"1".equals(estadoStaff)) {
+			throw new ConflitoException("O elemento do staff está inativo.");
+		}
+		boolean admin = isPerfil(perfil, Identidade.PERFIL_ADMIN);
+		String perfilNovo = perfilCalculado(conn, parmIdStaff, parmTenantID);
+		if (perfilNovo == null && !admin) {
+			throw new ConflitoException("O elemento do staff não está em nenhuma equipa da época atual.");
+		}
+		ps = conn.prepareStatement("select 1 from utilizadores where id_staff=?");
+		ps.setInt(1, parmIdStaff);
+		if (ps.executeQuery().next()) {
+			throw new ConflitoException("O elemento do staff já tem conta.");
+		}
+		ps = conn.prepareStatement("select 1 from utilizadores_ativar where id_staff=? and estado='0'");
+		ps.setInt(1, parmIdStaff);
+		if (ps.executeQuery().next()) {
+			throw new ConflitoException(
+					"O elemento do staff já tem um convite pendente. Cancele o convite antes de associar uma conta.");
+		}
+		if (idStaffConta != null) {
+			throw new ConflitoException("A conta já está associada a outro elemento do staff.");
+		}
+		if (isPerfilAtleta(perfil) || idJogadorConta != null) {
+			throw new ConflitoException("Uma conta de atleta não pode ser associada a uma ficha de staff.");
+		}
+		if (!admin && Identidade.PERFIL_STAFF.equals(perfilNovo) && !aceitaStaff(parmTenantID)) {
+			throw new ConflitoException("O clube ainda não aceita contas de staff.");
+		}
+
+		d.perfilAntes = perfil;
+		d.perfilDepois = admin ? perfil : perfilNovo;
+		d.equipasAntes = equipas(conn, "utilizadores_escalao", "id_utilizador", parmIdUtilizador);
+		d.equipasDepois = admin ? d.equipasAntes : equipas(conn, "escalao_epoca_staff", "id_staff", parmIdStaff);
+		return d;
+	}
+
+	/** Pre-visualizacao da associacao: as mesmas validacoes, sem escrever nada. */
+	public AssociacaoStaffData previewAssociarContaStaff(int parmIdStaff, int parmIdUtilizador, int parmTenantID) {
+		try (Connection conn = dbUtils.getConnection()) {
+			return validaAssociacao(conn, parmIdStaff, parmIdUtilizador, parmTenantID);
+		} catch (SQLException e) {
+			log.error("Erro em previewAssociarContaStaff: " + e.getMessage(), e);
+			return null;
+		}
+	}
+
+	/**
+	 * Associa uma conta existente a uma ficha de staff, numa so transacao: liga a conta, os
+	 * pendentes de reset da conta acompanham a ligacao (D-L) e recalcula perfil e equipas
+	 * (nao mexe em ADMIN). Password, user, email e estado nao mudam.
+	 */
+	public AssociacaoStaffData associarContaStaff(int parmIdStaff, int parmIdUtilizador, int parmTenantID) {
+		try (Connection conn = dbUtils.getConnection()) {
+			conn.setAutoCommit(false);
+			try {
+				AssociacaoStaffData d = validaAssociacao(conn, parmIdStaff, parmIdUtilizador, parmTenantID);
+
+				PreparedStatement ps = conn.prepareStatement("update utilizadores set id_staff=? "
+						+ "where id=? and tenant_id=? and id_staff is null and id_jogador is null");
+				ps.setInt(1, parmIdStaff);
+				ps.setInt(2, parmIdUtilizador);
+				ps.setInt(3, parmTenantID);
+				if (ps.executeUpdate() == 0) {
+					throw new ConflitoException("A conta já está associada a outro elemento do staff.");
+				}
+
+				ps = conn.prepareStatement("update utilizadores_ativar set id_staff=? where tenant_id=? and estado='0' "
+						+ "and user=(select user from utilizadores where id=?)");
+				ps.setInt(1, parmIdStaff);
+				ps.setInt(2, parmTenantID);
+				ps.setInt(3, parmIdUtilizador);
+				ps.executeUpdate();
+
+				recalculaContaStaff(conn, parmIdStaff);
+
+				ps = conn.prepareStatement("select perfil from utilizadores where id=?");
+				ps.setInt(1, parmIdUtilizador);
+				ResultSet rs = ps.executeQuery();
+				if (rs.next()) {
+					d.perfilDepois = rs.getString("perfil");
+				}
+				d.equipasDepois = equipas(conn, "utilizadores_escalao", "id_utilizador", parmIdUtilizador);
+				conn.commit();
+				return d;
+			} catch (SQLException | RuntimeException e) {
+				conn.rollback();
+				throw e;
+			} finally {
+				conn.setAutoCommit(true);
+			}
+		} catch (SQLException e) {
+			// UNIQUE de utilizadores.id_staff: outra conta foi associada a ficha entretanto
+			if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+				throw new ConflitoException("O elemento do staff já tem conta.");
+			}
+			log.error("Erro em associarContaStaff: " + e.getMessage(), e);
+			return null;
+		}
+	}
+
+	/**
+	 * Desliga a conta da ficha de staff: STAFF passa a UTILIZADOR, TREINADOR e ADMIN mantem o
+	 * perfil, as equipas ficam. Os pendentes de reset da conta deixam de apontar a ficha (D-L).
+	 */
+	public AssociacaoStaffData desassociarContaStaff(int parmIdUtilizador, int parmTenantID) {
+		try (Connection conn = dbUtils.getConnection()) {
+			conn.setAutoCommit(false);
+			try {
+				PreparedStatement ps = conn.prepareStatement(
+						"select user, perfil, id_staff from utilizadores where id=? and tenant_id=?");
+				ps.setInt(1, parmIdUtilizador);
+				ps.setInt(2, parmTenantID);
+				ResultSet rs = ps.executeQuery();
+				if (!rs.next()) {
+					throw new AcessoNegadoException();
+				}
+				String user = rs.getString("user");
+				Integer idStaff = getInteger(rs, "id_staff");
+				if (idStaff == null) {
+					throw new ConflitoException("A conta não está associada a nenhum elemento do staff.");
+				}
+				AssociacaoStaffData d = new AssociacaoStaffData();
+				d.idStaff = idStaff;
+				d.idUtilizador = parmIdUtilizador;
+				d.perfilAntes = rs.getString("perfil");
+				d.perfilDepois = isPerfil(d.perfilAntes, Identidade.PERFIL_STAFF) ? "UTILIZADOR" : d.perfilAntes;
+
+				ps = conn.prepareStatement("update utilizadores set id_staff=NULL, "
+						+ "perfil=case when perfil='STAFF' then 'UTILIZADOR' else perfil end where id=? and id_staff=?");
+				ps.setInt(1, parmIdUtilizador);
+				ps.setInt(2, idStaff);
+				if (ps.executeUpdate() == 0) {
+					throw new ConflitoException("A conta não está associada a nenhum elemento do staff.");
+				}
+
+				ps = conn.prepareStatement(
+						"update utilizadores_ativar set id_staff=NULL where user=? and tenant_id=? and estado='0'");
+				ps.setString(1, user);
+				ps.setInt(2, parmTenantID);
+				ps.executeUpdate();
+
+				d.equipasAntes = equipas(conn, "utilizadores_escalao", "id_utilizador", parmIdUtilizador);
+				d.equipasDepois = d.equipasAntes;
+				conn.commit();
+				return d;
+			} catch (SQLException | RuntimeException e) {
+				conn.rollback();
+				throw e;
+			} finally {
+				conn.setAutoCommit(true);
+			}
+		} catch (SQLException e) {
+			log.error("Erro em desassociarContaStaff: " + e.getMessage(), e);
+			return null;
+		}
 	}
 
 	/**
