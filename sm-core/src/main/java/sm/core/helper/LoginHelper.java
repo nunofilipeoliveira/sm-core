@@ -25,6 +25,7 @@ import sm.core.data.AssociacaoStaffData;
 import sm.core.data.ConviteAtletaData;
 import sm.core.data.ConviteStaffData;
 import sm.core.data.EscalaoData;
+import sm.core.data.FichaAtletaAdminData;
 import sm.core.data.HistoricoLoginData;
 import sm.core.data.LoginData;
 import sm.core.data.UtilizadorData;
@@ -688,6 +689,118 @@ public class LoginHelper {
 	}
 
 	/**
+	 * Lista da pagina Administracao > Atletas: todos os jogadores do tenant (ativos e
+	 * inativos), com o estado de acesso, as equipas da epoca ativa e as sugestoes de
+	 * duplicado (mesmo criterio da importacao: licenca, NIF, ou data de nascimento + nome).
+	 */
+	public ArrayList<FichaAtletaAdminData> getAtletasAdmin(int parmTenantID) {
+
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement preparedStatement = conn.prepareStatement(
+					"select j.id id_jogador, j.nome, j.nome_completo, j.data_nascimento, j.nif, j.licença licenca, "
+							+ "j.estado j_estado, ju.id_principal, jp.nome nome_principal, "
+							+ "u.id id_utilizador, u.user u_user, u.email u_email, u.estado u_estado, "
+							+ "ua.user ua_user, ua.email ua_email, ua.code ua_code "
+							+ "from jogador j "
+							+ "left join jogador_unificacao ju on ju.id_secundario=j.id "
+							+ "left join jogador jp on jp.id=ju.id_principal "
+							+ "left join utilizadores u on u.id_jogador=j.id and u.tenant_id=j.tenant_id "
+							+ "left join utilizadores_ativar ua on ua.id_jogador=j.id and ua.tenant_id=j.tenant_id and ua.estado='0' "
+							+ "where j.tenant_id=? order by j.nome");
+			preparedStatement.setInt(1, parmTenantID);
+			ResultSet rs = preparedStatement.executeQuery();
+
+			LinkedHashMap<Integer, FichaAtletaAdminData> porJogador = new LinkedHashMap<>();
+			while (rs.next()) {
+				int idJogador = rs.getInt("id_jogador");
+				if (porJogador.containsKey(idJogador)) {
+					continue;
+				}
+				FichaAtletaAdminData ficha = new FichaAtletaAdminData();
+				preencheAcesso(rs, ficha);
+				ficha.setIdJogador(idJogador);
+				ficha.nome = rs.getString("nome");
+				ficha.nomeCompleto = rs.getString("nome_completo");
+				ficha.dataNascimento = rs.getInt("data_nascimento");
+				ficha.nif = rs.getInt("nif");
+				ficha.licenca = rs.getInt("licenca");
+				ficha.estadoFicha = "1".equals(rs.getString("j_estado")) ? "1" : "0";
+				ficha.idUnificadoEm = getInteger(rs, "id_principal");
+				ficha.nomeUnificadoEm = rs.getString("nome_principal");
+				porJogador.put(idJogador, ficha);
+			}
+
+			preparedStatement = conn.prepareStatement("select distinct eej.id_jogador, eej.id_escalao_epoca "
+					+ "from escalao_epoca_jogador eej "
+					+ "inner join escalao_epoca ee on ee.id=eej.id_escalao_epoca "
+					+ "inner join epoca e on e.id=ee.id_epoca where e.tenant_id=? and e.estado='1'");
+			preparedStatement.setInt(1, parmTenantID);
+			rs = preparedStatement.executeQuery();
+			while (rs.next()) {
+				FichaAtletaAdminData ficha = porJogador.get(rs.getInt("id_jogador"));
+				if (ficha != null) {
+					ficha.equipas.add(rs.getInt("id_escalao_epoca"));
+				}
+			}
+
+			marcaDuplicados(porJogador.values());
+			return new ArrayList<>(porJogador.values());
+
+		} catch (SQLException e) {
+			log.error("Erro em getAtletasAdmin: " + e.getMessage(), e);
+		}
+
+		return null;
+	}
+
+	/** Sugestoes de duplicado (D-J): mesma licenca, mesmo NIF, ou mesma data + nome normalizado. Ignora unificados. */
+	static void marcaDuplicados(Collection<FichaAtletaAdminData> parmFichas) {
+		Map<String, ArrayList<FichaAtletaAdminData>> grupos = new LinkedHashMap<>();
+		for (FichaAtletaAdminData f : parmFichas) {
+			if (f.idUnificadoEm != null) {
+				continue;
+			}
+			if (f.licenca != 0) {
+				grupos.computeIfAbsent("L" + f.licenca, k -> new ArrayList<>()).add(f);
+			}
+			if (f.nif != 0) {
+				grupos.computeIfAbsent("N" + f.nif, k -> new ArrayList<>()).add(f);
+			}
+			String nome = CampoImportacao.normalizaNome(f.nome);
+			if (f.dataNascimento != 0 && nome != null && !nome.isEmpty()) {
+				grupos.computeIfAbsent("D" + f.dataNascimento + "|" + nome, k -> new ArrayList<>()).add(f);
+			}
+		}
+		for (ArrayList<FichaAtletaAdminData> grupo : grupos.values()) {
+			for (FichaAtletaAdminData a : grupo) {
+				for (FichaAtletaAdminData b : grupo) {
+					if (a != b && !a.duplicados.contains(b.getIdJogador())) {
+						a.duplicados.add(b.getIdJogador());
+					}
+				}
+			}
+		}
+	}
+
+	/** Estado de acesso de uma linha com as colunas id_utilizador, u_*, ua_* (getAcessoAtletas e getAtletasAdmin). */
+	private static void preencheAcesso(ResultSet rs, AcessoAtletaData acesso) throws SQLException {
+		Integer idUtilizador = getInteger(rs, "id_utilizador");
+		if (idUtilizador != null) {
+			acesso.setEstado(estadoConta(rs.getString("u_estado")));
+			acesso.setIdUtilizador(idUtilizador);
+			acesso.setUser(rs.getString("u_user"));
+			acesso.setEmail(rs.getString("u_email"));
+		} else if (rs.getString("ua_user") != null) {
+			acesso.setEstado("PENDENTE");
+			acesso.setUser(rs.getString("ua_user"));
+			acesso.setEmail(rs.getString("ua_email"));
+			acesso.setCode(rs.getString("ua_code"));
+		} else {
+			acesso.setEstado("SEM_CONTA");
+		}
+	}
+
+	/**
 	 * Estado do acesso de todos os jogadores ativos do tenant (mesma regra de
 	 * {@link #getAcessoAtleta}), numa so query.
 	 */
@@ -711,17 +824,8 @@ public class LoginHelper {
 				if (porJogador.containsKey(idJogador)) {
 					continue;
 				}
-				AcessoAtletaData acesso;
-				Integer idUtilizador = getInteger(rs, "id_utilizador");
-				if (idUtilizador != null) {
-					acesso = new AcessoAtletaData(estadoConta(rs.getString("u_estado")), idUtilizador,
-							rs.getString("u_user"), rs.getString("u_email"), null);
-				} else if (rs.getString("ua_user") != null) {
-					acesso = new AcessoAtletaData("PENDENTE", null, rs.getString("ua_user"), rs.getString("ua_email"),
-							rs.getString("ua_code"));
-				} else {
-					acesso = new AcessoAtletaData("SEM_CONTA", null, null, null, null);
-				}
+				AcessoAtletaData acesso = new AcessoAtletaData();
+				preencheAcesso(rs, acesso);
 				acesso.setIdJogador(idJogador);
 				porJogador.put(idJogador, acesso);
 			}

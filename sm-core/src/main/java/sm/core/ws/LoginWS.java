@@ -2,6 +2,7 @@ package sm.core.ws;
 
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -27,10 +28,14 @@ import sm.core.data.EscalaoData;
 import sm.core.data.HistoricoLoginData;
 import sm.core.data.LoginData;
 import sm.core.data.TokenData;
+import sm.core.data.UnificacaoPedidoData;
+import sm.core.data.UnificacaoResultadoData;
 import sm.core.data.UtilizadorData;
 import sm.core.data.UtilizadorParaAtivarData;
 import sm.core.helper.AutorizacaoHelper;
+import sm.core.helper.JogadorHelper;
 import sm.core.helper.LoginHelper;
+import sm.core.helper.UnificacaoJogadorHelper;
 import sm.core.security.AcessoNegadoException;
 import sm.core.security.ConflitoException;
 import sm.core.security.Identidade;
@@ -50,6 +55,15 @@ public class LoginWS {
 
 	@Autowired
 	private AutorizacaoHelper autorizacaoHelper;
+
+	@Autowired
+	private JogadorHelper jogadorHelper;
+
+	@Autowired
+	private UnificacaoJogadorHelper unificacaoHelper;
+
+	@Autowired
+	private FicheirosWS ficheirosWS;
 
 	/** Perfis que o ADMIN pode criar por createUtilizador. */
 	private static final Set<String> PERFIS_STAFF = Set.of("ADMIN", "TREINADOR", "UTILIZADOR");
@@ -615,6 +629,80 @@ public class LoginWS {
 		}
 
 		return "";
+	}
+
+	// ---------------------------------------------------------------- atletas: ativar, desativar, unificar
+
+	@PutMapping("/getAtletasAdmin/{parmTenantId}")
+	@ResponseBody
+	public String getAtletasAdmin(@PathVariable String parmTenantId, HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		return json(loginHelper.getAtletasAdmin(tenantId), "getAtletasAdmin");
+	}
+
+	@PutMapping("/previewDesativarJogador/{idJogador}/{parmTenantId}")
+	@ResponseBody
+	public String previewDesativarJogador(@PathVariable String idJogador, @PathVariable String parmTenantId,
+			HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		return json(jogadorHelper.previewDesativar(Integer.parseInt(idJogador), tenantId), "previewDesativarJogador");
+	}
+
+	@PutMapping("/desativarJogador/{idJogador}/{parmTenantId}")
+	@ResponseBody
+	public String desativarJogador(@PathVariable String idJogador, @PathVariable String parmTenantId,
+			HttpServletRequest request) {
+		return mudaEstadoJogador(idJogador, parmTenantId, "0", request, "desativarJogador");
+	}
+
+	@PutMapping("/reativarJogador/{idJogador}/{parmTenantId}")
+	@ResponseBody
+	public String reativarJogador(@PathVariable String idJogador, @PathVariable String parmTenantId,
+			HttpServletRequest request) {
+		return mudaEstadoJogador(idJogador, parmTenantId, "1", request, "reativarJogador");
+	}
+
+	private String mudaEstadoJogador(String idJogador, String parmTenantId, String novo, HttpServletRequest request,
+			String metodo) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		Identidade admin = exigeAdmin(request, tenantId);
+		Map<String, Object> r = jogadorHelper.mudaEstado(Integer.parseInt(idJogador), tenantId, novo,
+				admin.getIdUtilizador());
+		if (r != null) {
+			log.info("LoginWS | " + metodo + " | AUDITORIA | admin=" + admin.getIdUtilizador() + " tenant=" + tenantId
+					+ " jogador=" + idJogador + " estado=" + novo + " convitesCancelados=" + r.get("convitesCancelados"));
+		}
+		return json(r, metodo);
+	}
+
+	@PutMapping("/previewUnificarJogadores/{idPrincipal}/{idSecundario}/{parmTenantId}")
+	@ResponseBody
+	public String previewUnificarJogadores(@PathVariable String idPrincipal, @PathVariable String idSecundario,
+			@PathVariable String parmTenantId, HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		exigeAdmin(request, tenantId);
+		return json(unificacaoHelper.preview(Integer.parseInt(idPrincipal), Integer.parseInt(idSecundario), tenantId),
+				"previewUnificarJogadores");
+	}
+
+	@PutMapping("/unificarJogadores/{idPrincipal}/{idSecundario}/{parmTenantId}")
+	@ResponseBody
+	public String unificarJogadores(@PathVariable String idPrincipal, @PathVariable String idSecundario,
+			@PathVariable String parmTenantId, @RequestBody UnificacaoPedidoData pedido, HttpServletRequest request) {
+		int tenantId = Integer.parseInt(parmTenantId);
+		Identidade admin = exigeAdmin(request, tenantId);
+		int a = Integer.parseInt(idPrincipal);
+		int b = Integer.parseInt(idSecundario);
+		UnificacaoResultadoData r = unificacaoHelper.unifica(a, b, pedido, tenantId, admin.getIdUtilizador());
+		if (r != null) {
+			// depois do commit: uma falha na foto nao desfaz a unificacao (R20)
+			r.avisoFoto = ficheirosWS.copiaFotoJogador(tenantId, b, a);
+			log.info("LoginWS | unificarJogadores | AUDITORIA | admin=" + admin.getIdUtilizador() + " tenant="
+					+ tenantId + " principal=" + a + " secundario=" + b);
+		}
+		return json(r, "unificarJogadores");
 	}
 
 	/** ADMIN do tenant, em qualquer modo (alem da regra admin da matriz). */

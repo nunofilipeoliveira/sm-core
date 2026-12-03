@@ -208,6 +208,70 @@ public class FicheirosWS {
     }
 
     // =========================================================================
+    //  Copia da foto na unificacao de atletas (chamada depois do commit)
+    // =========================================================================
+
+    /**
+     * Copia {@code <origem>.jpg} (e o avatar) para {@code <destino>} so se o destino nao
+     * tiver foto e a origem tiver. Nunca lanca excecao: a unificacao ja esta gravada.
+     *
+     * @return null (copiada ou nada a fazer) ou o texto do aviso
+     */
+    public String copiaFotoJogador(int tenantId, int idOrigem, int idDestino) {
+        String aviso = "A unificação foi gravada, mas não foi possível copiar a foto do atleta " + idOrigem
+                + ". Carregue-a na ficha.";
+        try {
+            String[] sufixos = { ".jpg", "_avatar.jpg" };
+            if (isDev() || isLocal()) {
+                Path dir = isDev() ? Path.of(devBasePath, "jogadores")
+                        : Path.of(localBasePath, resolveTenantName(String.valueOf(tenantId)), "assets", "img", "jogadores");
+                if (Files.exists(dir.resolve(idDestino + ".jpg")) || !Files.exists(dir.resolve(idOrigem + ".jpg"))) {
+                    return null;
+                }
+                for (String s : sufixos) {
+                    Path origem = dir.resolve(idOrigem + s);
+                    Path destino = dir.resolve(idDestino + s);
+                    if (Files.exists(origem) && !Files.exists(destino)) {
+                        Files.copy(origem, destino);
+                    }
+                }
+                return null;
+            }
+            String dir = ftpBasePath + "/" + resolveTenantName(String.valueOf(tenantId)) + "/assets/img/jogadores/";
+            FTPClient ftpClient = new FTPClient();
+            // corre no proprio pedido, depois do commit: nao pode ficar pendurado ate o proxy cortar
+            ftpClient.setConnectTimeout(10_000);
+            ftpClient.setDefaultTimeout(10_000);
+            ftpClient.setDataTimeout(10_000);
+            try {
+                conectarFtp(ftpClient);
+                if (ftpClient.listFiles(dir + idDestino + ".jpg").length > 0
+                        || ftpClient.listFiles(dir + idOrigem + ".jpg").length == 0) {
+                    return null;
+                }
+                for (String s : sufixos) {
+                    if (ftpClient.listFiles(dir + idOrigem + s).length == 0
+                            || ftpClient.listFiles(dir + idDestino + s).length > 0) {
+                        continue;
+                    }
+                    java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                    if (!ftpClient.retrieveFile(dir + idOrigem + s, bytes)
+                            || !ftpClient.storeFile(dir + idDestino + s, new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+                        log("copiaFotoJogador", "Falhou a copia FTP de " + idOrigem + s);
+                        return aviso;
+                    }
+                }
+                return null;
+            } finally {
+                disconnectFtp(ftpClient);
+            }
+        } catch (Exception e) {
+            log("copiaFotoJogador", "Erro: " + e.getMessage());
+            return aviso;
+        }
+    }
+
+    // =========================================================================
     //  Métodos privados de suporte
     // =========================================================================
 

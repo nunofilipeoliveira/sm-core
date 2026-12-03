@@ -56,8 +56,8 @@ public class EquipaHelper {
 			}
 
 			// ler jogadores
-
-			preparedStatement = conn.prepareStatement("select *from escalao_epoca_jogador where id_escalao_epoca =?");
+			preparedStatement = conn.prepareStatement("select eej.id_jogador from escalao_epoca_jogador eej "
+					+ "inner join jogador j on j.id = eej.id_jogador and j.estado = '1' where eej.id_escalao_epoca =?");
 
 			preparedStatement.setInt(1, parmId);
 			rs = preparedStatement.executeQuery();

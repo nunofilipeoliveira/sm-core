@@ -281,4 +281,33 @@ public class JogadorData {
 		return numero;
 	}
 
+	// estado da ficha e unificacao (so leitura: updateJogador ignora-os)
+	private String estado;
+	private Integer idUnificadoEm;
+	private String nomeUnificadoEm;
+
+	public String getEstado() {
+		return estado;
+	}
+
+	public void setEstado(String estado) {
+		this.estado = estado;
+	}
+
+	public Integer getIdUnificadoEm() {
+		return idUnificadoEm;
+	}
+
+	public void setIdUnificadoEm(Integer idUnificadoEm) {
+		this.idUnificadoEm = idUnificadoEm;
+	}
+
+	public String getNomeUnificadoEm() {
+		return nomeUnificadoEm;
+	}
+
+	public void setNomeUnificadoEm(String nomeUnificadoEm) {
+		this.nomeUnificadoEm = nomeUnificadoEm;
+	}
+
 }

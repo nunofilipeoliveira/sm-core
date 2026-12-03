@@ -1082,7 +1082,7 @@ public class PresencaHelper {
 		return false;
 	}
 
-	private static void registaHistorico(Connection conn, int idPresenca, int idUtilizador, String alteracao)
+	static void registaHistorico(Connection conn, int idPresenca, int idUtilizador, String alteracao)
 			throws SQLException {
 		PreparedStatement preparedStatement = conn.prepareStatement("insert presencas_historico values (?, now(), ?, ?)");
 		preparedStatement.setInt(1, idPresenca);

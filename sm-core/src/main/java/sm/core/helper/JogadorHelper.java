@@ -8,15 +8,21 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import sm.core.data.ContadorPresencaData;
+import sm.core.data.DesativacaoPreviewData;
 import sm.core.data.ElementoSeleccao;
 import sm.core.data.FichaJogadorPresencasData;
 import sm.core.data.JogadorData;
+import sm.core.security.AcessoNegadoException;
+import sm.core.security.ConflitoException;
+import sm.core.security.PedidoInvalidoException;
 
 @Component
 public class JogadorHelper {
@@ -35,7 +41,9 @@ public class JogadorHelper {
 		JogadorData jogadorData = null;
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn
-					.prepareStatement("SELECT * FROM jogador WHERE id=?");
+					.prepareStatement("SELECT j.*, ju.id_principal, jp.nome nome_principal FROM jogador j "
+							+ "left join jogador_unificacao ju on ju.id_secundario = j.id "
+							+ "left join jogador jp on jp.id = ju.id_principal WHERE j.id=?");
 
 			preparedStatement.setInt(1, parmId);
 			ResultSet rs = preparedStatement.executeQuery();
@@ -53,6 +61,12 @@ public class JogadorHelper {
 							rs.getString("morada"), rs.getString("cidade"), rs.getString("codigo_postal"),
 							rs.getString("observacoes"), rs.getString("numero"), rs.getString("cc"), rs.getInt("nif"),
 							rs.getInt("licença"), rs.getInt("tenant_id"));
+					jogadorData.setEstado(rs.getString("estado"));
+					int idPrincipal = rs.getInt("id_principal");
+					if (!rs.wasNull()) {
+						jogadorData.setIdUnificadoEm(idPrincipal);
+						jogadorData.setNomeUnificadoEm(rs.getString("nome_principal"));
+					}
 				}
 
 			}
@@ -247,7 +261,7 @@ public class JogadorHelper {
 						+ "inner join epoca e on e.id =ee.id_epoca where  e.estado =1\r\n"
 								+ "and not exists (select * from escalao_epoca_jogador x  where \r\n"
 								+ "x.id_jogador = eej.id_jogador AND x.id_escalao_epoca =?)\r\n"
-								+ "and j.tenant_id =?");
+								+ "and j.tenant_id =? and j.estado = '1'");
 
 				preparedStatement.setInt(1, parmIdEscalao);
 				preparedStatement.setInt(2, parmTenandId);
@@ -615,6 +629,116 @@ public class JogadorHelper {
 			}
 
 		return generatedId;
+	}
+
+	/** O que fica pendente ao desativar (Q4, Q7): convocatorias futuras, convites e conta. */
+	public DesativacaoPreviewData previewDesativar(int parmIdJogador, int parmTenantID) {
+		try (Connection conn = dbUtils.getConnection()) {
+			exigeJogadorDoTenant(conn, parmIdJogador, parmTenantID);
+			DesativacaoPreviewData preview = new DesativacaoPreviewData();
+			preview.jogosFuturos = conta(conn, "select count(*) from jogo_jogador jj inner join jogo g on g.id = jj.id_jogo "
+					+ "where jj.id_jogador = ? and jj.estado = 'CONVOCADO' and g.data >= curdate() "
+					+ "and coalesce(g.estado,'') <> 'CONCLUIDO'", parmIdJogador);
+			preview.treinosFuturos = conta(conn, "select count(*) from treino_convocado tc inner join treino t on t.id = tc.id_treino "
+					+ "where tc.id_jogador = ? and tc.estado = '1' and t.estado = 'APROVADO' and t.id_presenca is null "
+					+ "and t.data >= " + new java.text.SimpleDateFormat("yyyyMMdd").format(new Date()), parmIdJogador);
+			preview.convitesPendentes = conta(conn, "select count(*) from utilizadores_ativar where id_jogador = ? "
+					+ "and tenant_id = " + parmTenantID + " and estado = '0'", parmIdJogador);
+			preview.contaAtiva = conta(conn, "select count(*) from utilizadores where id_jogador = ? "
+					+ "and tenant_id = " + parmTenantID + " and estado = '1'", parmIdJogador) > 0;
+			return preview;
+		} catch (SQLException e) {
+			log.error("previewDesativar | Erro SQL", e);
+		}
+		return null;
+	}
+
+	/**
+	 * Ativa ("1") ou desativa ("0") a ficha, com historico; ao desativar cancela os convites
+	 * pendentes (Q7). Uma ficha unificada noutra nao pode ser reativada (Q1).
+	 *
+	 * @return {estado, convitesCancelados}, ou null em erro de BD (rollback feito)
+	 */
+	public Map<String, Object> mudaEstado(int parmIdJogador, int parmTenantID, String parmNovo, int parmIdUtilizador) {
+		if (!"0".equals(parmNovo) && !"1".equals(parmNovo)) {
+			throw new PedidoInvalidoException("Estado inválido.");
+		}
+		try (Connection conn = dbUtils.getConnection()) {
+			conn.setAutoCommit(false);
+			try {
+				PreparedStatement ps = conn.prepareStatement(
+						"select estado from jogador where id = ? and tenant_id = ? for update");
+				ps.setInt(1, parmIdJogador);
+				ps.setInt(2, parmTenantID);
+				ResultSet rs = ps.executeQuery();
+				if (!rs.next()) {
+					throw new AcessoNegadoException();
+				}
+				String antigo = "1".equals(rs.getString("estado")) ? "1" : "0";
+
+				if ("1".equals(parmNovo)) {
+					ps = conn.prepareStatement("select ju.id_principal, jp.nome from jogador_unificacao ju "
+							+ "inner join jogador jp on jp.id = ju.id_principal where ju.id_secundario = ?");
+					ps.setInt(1, parmIdJogador);
+					rs = ps.executeQuery();
+					if (rs.next()) {
+						throw new ConflitoException("Esta ficha foi unificada em " + rs.getString("nome") + " ("
+								+ rs.getInt("id_principal") + ") e não pode ser reativada.");
+					}
+				}
+				if (antigo.equals(parmNovo)) {
+					throw new ConflitoException("1".equals(parmNovo) ? "O jogador já está ativo." : "O jogador já está inativo.");
+				}
+
+				ps = conn.prepareStatement("update jogador set estado = ? where id = ? and tenant_id = ?");
+				ps.setString(1, parmNovo);
+				ps.setInt(2, parmIdJogador);
+				ps.setInt(3, parmTenantID);
+				ps.executeUpdate();
+				registaHistorico(parmIdUtilizador, parmIdJogador, conn, "estado", antigo, parmNovo);
+
+				int cancelados = 0;
+				if ("0".equals(parmNovo)) {
+					ps = conn.prepareStatement("update utilizadores_ativar set estado = '2' "
+							+ "where id_jogador = ? and tenant_id = ? and estado = '0'");
+					ps.setInt(1, parmIdJogador);
+					ps.setInt(2, parmTenantID);
+					cancelados = ps.executeUpdate();
+				}
+				conn.commit();
+
+				Map<String, Object> resultado = new LinkedHashMap<>();
+				resultado.put("estado", parmNovo);
+				resultado.put("convitesCancelados", cancelados);
+				return resultado;
+			} catch (SQLException | RuntimeException e) {
+				conn.rollback();
+				throw e;
+			} finally {
+				conn.setAutoCommit(true);
+			}
+		} catch (SQLException e) {
+			log.error("mudaEstado | Erro SQL (rollback feito)", e);
+		}
+		return null;
+	}
+
+	/** 403 se o jogador nao existir no tenant. */
+	static void exigeJogadorDoTenant(Connection conn, int parmIdJogador, int parmTenantID) throws SQLException {
+		PreparedStatement ps = conn.prepareStatement("select 1 from jogador where id = ? and tenant_id = ?");
+		ps.setInt(1, parmIdJogador);
+		ps.setInt(2, parmTenantID);
+		if (!ps.executeQuery().next()) {
+			throw new AcessoNegadoException();
+		}
+	}
+
+	/** count(*) com um unico parametro inteiro. */
+	static int conta(Connection conn, String parmSql, int parmId) throws SQLException {
+		PreparedStatement ps = conn.prepareStatement(parmSql);
+		ps.setInt(1, parmId);
+		ResultSet rs = ps.executeQuery();
+		return rs.next() ? rs.getInt(1) : 0;
 	}
 
 	void registaHistorico(int parmIdUtilizador, int id_Jogador, Connection conn, String campo,

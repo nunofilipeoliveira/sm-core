@@ -333,6 +333,18 @@ public final class RegrasAcesso {
                 .recurso(TipoRecurso.STAFF, "idStaff");
         admin("/desassociarContaStaff/{idUtilizador}/{parmTenantId}").tenant("parmTenantId")
                 .recurso(TipoRecurso.UTILIZADOR, "idUtilizador");
+        // atletas-ativar-unificar: o idSecundario e verificado no helper (SQL com tenant_id)
+        admin("/getAtletasAdmin/{parmTenantId}").tenant("parmTenantId");
+        admin("/previewDesativarJogador/{idJogador}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.JOGADOR, "idJogador");
+        admin("/desativarJogador/{idJogador}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.JOGADOR, "idJogador");
+        admin("/reativarJogador/{idJogador}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.JOGADOR, "idJogador");
+        admin("/previewUnificarJogadores/{idPrincipal}/{idSecundario}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.JOGADOR, "idPrincipal");
+        admin("/unificarJogadores/{idPrincipal}/{idSecundario}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.JOGADOR, "idPrincipal");
         admin("/cancelarConvite/{parmTenantId}").tenant("parmTenantId");
         admin("/reenviarConvite/{parmTenantId}").tenant("parmTenantId");
         admin("/getcode/{parmCode}");
