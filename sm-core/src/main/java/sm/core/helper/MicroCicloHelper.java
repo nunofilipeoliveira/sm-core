@@ -1733,7 +1733,7 @@ public class MicroCicloHelper {
 			historico(conn, parmIdMicroCiclo, null, utilizador, "Micro ciclo publicado (" + n + " treinos)");
 			// R251, Q136: uma por atleta com conta e com sessoes; os treinadores nao recebem nada
 			notificaAtletasDaSemana(conn, parmIdentidade, aprovadas, "MICRO_CICLO_PUBLICADO",
-					k -> "Micro ciclo da semana de " + ddmm(mc.getDataInicio()) + " publicado: tens " + k + " treinos");
+					k -> "Micro ciclo da semana de " + ddmm(mc.getDataInicio()) + " publicado: tens " + (k == 1 ? "1 treino" : k + " treinos") + ". Confirma se vais.");
 			return mc.getDataInicio();
 		});
 		log.info("MicroCicloHelper | publica | tenant:{} microCiclo:{}", tenant, parmIdMicroCiclo);

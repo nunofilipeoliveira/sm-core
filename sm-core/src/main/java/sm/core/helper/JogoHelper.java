@@ -32,6 +32,9 @@ public class JogoHelper {
 	@Autowired
 	private IndisponibilidadeHelper indisponibilidadeHelper;
 
+	@Autowired
+	private NotificacaoHelper notificacaoHelper;
+
 	public JogoHelper(DBUtils dbUtils) {
 		this.dbUtils = dbUtils;
 	}
@@ -493,6 +496,65 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 
 	}
 
+	/** Os jogadores com estado CONVOCADO no jogo (os INDISPONÍVEL não contam). */
+	private static java.util.Set<Integer> convocadosJogo(Connection conn, int parmIdJogo) throws SQLException {
+		java.util.Set<Integer> ids = new java.util.HashSet<>();
+		try (PreparedStatement ps = conn.prepareStatement(
+				"select id_jogador from jogo_jogador where id_jogo = ? and estado = 'CONVOCADO'")) {
+			ps.setInt(1, parmIdJogo);
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					ids.add(rs.getInt(1));
+				}
+			}
+		}
+		return ids;
+	}
+
+	/**
+	 * Avisa (CONVOCATORIA_JOGO) as contas de atleta dos jogadores que passaram a estar convocados, so em jogos de hoje
+	 * em diante. Na transacao de quem chama; um erro aqui fica no log e nao impede gravar a convocatoria.
+	 */
+	private void notificaNovosConvocados(Connection conn, int parmIdJogo, java.util.Set<Integer> parmAntes) {
+		try {
+			java.util.Set<Integer> novos = convocadosJogo(conn, parmIdJogo);
+			novos.removeAll(parmAntes);
+			if (novos.isEmpty()) {
+				return;
+			}
+			String texto;
+			int tenant;
+			try (PreparedStatement ps = conn.prepareStatement("select j.`data`, j.hora, j.tipo_local, c.nome as nome_adv, "
+					+ "coalesce(nullif(ee.nome, ''), es.nome) as nome_equipa, e.tenant_id from jogo j "
+					+ "inner join escalao_epoca ee on ee.id = j.equipa_id left join escalao es on es.id = ee.id_escalao "
+					+ "inner join epoca e on e.id = ee.id_epoca left join clube c on c.id = j.equipa_adv_id "
+					+ "where j.id = ? and j.`data` >= curdate()")) {
+				ps.setInt(1, parmIdJogo);
+				try (ResultSet rs = ps.executeQuery()) {
+					if (!rs.next()) {
+						return; // jogo passado (ou inexistente): sem aviso
+					}
+					java.time.LocalDate data = rs.getDate("data").toLocalDate();
+					String hora = rs.getString("hora");
+					String adv = rs.getString("nome_adv");
+					String local = "C".equalsIgnoreCase(rs.getString("tipo_local")) ? " (casa)"
+							: "F".equalsIgnoreCase(rs.getString("tipo_local")) ? " (fora)" : "";
+					texto = "Foste convocado para o jogo " + (rs.getString("nome_equipa") == null ? "" : rs.getString("nome_equipa") + " ")
+							+ "de " + String.format("%02d/%02d", data.getDayOfMonth(), data.getMonthValue())
+							+ (hora != null && !hora.isBlank() ? " às " + (hora.length() > 5 ? hora.substring(0, 5) : hora) : "")
+							+ (adv != null && !adv.isBlank() ? ", contra " + adv : "") + local;
+					tenant = rs.getInt("tenant_id");
+				}
+			}
+			Map<Integer, java.util.List<Integer>> contas = MicroCicloHelper.contasAtleta(conn, tenant, novos);
+			java.util.List<Integer> destinatarios = new ArrayList<>();
+			contas.values().forEach(destinatarios::addAll);
+			notificacaoHelper.cria(conn, destinatarios, FuncionalidadeHelper.MICRO_CICLO, "CONVOCATORIA_JOGO", null, null, texto);
+		} catch (SQLException | RuntimeException e) {
+			log.warn("JogoHelper | notificaNovosConvocados | jogo:{} | {}", parmIdJogo, e.getMessage());
+		}
+	}
+
 	public boolean salvarConvocatoria(ConvocatoriaData convocatoriaData) {
 
     Connection conn = null;
@@ -503,6 +565,8 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
     try {
         conn = dbUtils.getConnection();
         conn.setAutoCommit(false);
+        // Notificacao ao atleta: quem ja estava convocado antes desta gravacao nao volta a ser avisado
+        java.util.Set<Integer> convocadosAntes = convocadosJogo(conn, convocatoriaData.getId());
 
         // Primeiro, eliminar convocatória existente para o jogo, se houver
         deleteStatement = conn.prepareStatement("DELETE FROM jogo_jogador WHERE id_jogo = ?");
@@ -545,6 +609,7 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
             pedido.put(jogador.getId_jogador(), jogador.getEstado());
         }
         indisponibilidadeHelper.sincronizaJogo(conn, convocatoriaData.getId(), pedido);
+        notificaNovosConvocados(conn, convocatoriaData.getId(), convocadosAntes);
         conn.commit();
 
         // Atualizar estado do jogo para INICIADO
