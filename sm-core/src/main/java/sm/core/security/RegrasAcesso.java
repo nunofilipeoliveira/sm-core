@@ -250,9 +250,9 @@ public final class RegrasAcesso {
         staffEAtleta("/getJogosByJogadorId/{id}").recurso(TipoRecurso.JOGADOR, "id").paraStaff()
                 .permissao(VER_FICHAS);
         staffEAtleta("/getJogoById/{id}").recurso(TipoRecurso.JOGO, "id").paraStaff().permissao(VER_JOGOS);
-        staff("/deleteJogo/{id}").recurso(TipoRecurso.JOGO, "id").permissao(EDITAR_JOGOS);
+        staff("/deleteJogo/{id}").recurso(TipoRecurso.JOGO, "id").paraStaff().permissao(EDITAR_JOGOS);
         staff("/getConvocatoriaByJogoId/{id}").recurso(TipoRecurso.JOGO, "id").paraStaff().permissao(VER_JOGOS);
-        staff("/createJogo").permissao(EDITAR_JOGOS);
+        staff("/createJogo").paraStaff().permissao(EDITAR_JOGOS);
         staff("/updateJogo").paraStaff().permissao(EDITAR_JOGOS);
         staff("/atualizarJogo").paraStaff().permissao(EDITAR_JOGOS);
         staff("/salvarConvocatoria").paraStaff().permissao(EDITAR_JOGOS);
