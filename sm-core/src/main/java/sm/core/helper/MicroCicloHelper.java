@@ -1201,6 +1201,10 @@ public class MicroCicloHelper {
 			if (mc != null && RASCUNHO.equals(mc.getEstado()) && !parmIdentidade.isAdmin()) {
 				mc = null;
 			}
+			// o STAFF so ve o micro ciclo publicado, como o atleta
+			if (mc != null && parmIdentidade.isStaff() && !PUBLICADO.equals(mc.getEstado())) {
+				mc = null;
+			}
 			semana.setSomenteLeitura(semanaTerminou(segunda) || (mc != null && (epoca == null || mc.getIdEpoca() != epoca)));
 			// v4 (W2): jogos da semana, sempre (tambem sem micro ciclo)
 			semana.setJogos(jogosSemana(conn, tenant, segunda, null));
@@ -1270,7 +1274,7 @@ public class MicroCicloHelper {
 			// Q3: o STAFF so ve as suas equipas (filtro no fim: os avisos usam a semana toda; D-G: sem eventos de grupo)
 			if (parmIdentidade.isStaff()) {
 				Set<Integer> equipas = equipasDoUtilizador(conn, parmIdentidade.getIdUtilizador());
-				semana.getTreinos().removeIf(t -> !equipas.contains(t.getIdEquipa()));
+				semana.getTreinos().removeIf(t -> !equipas.contains(t.getIdEquipa()) || CANCELADO.equals(t.getEstado()));
 				semana.getJogos().removeIf(j -> !equipas.contains(j.getIdEquipa()));
 				semana.getForaDoPlano().removeIf(f -> !equipas.contains(f.get("idEquipa")));
 				semana.getEquipasSemTreinador().clear();
@@ -1486,9 +1490,8 @@ public class MicroCicloHelper {
 
 	// ==================== 3-5. publicar, cancelar, eliminar ====================
 
-	/** v9 (§1.3, Z3): o atleta so ve micro ciclos publicados, ou cancelados depois de publicados. Alias m = micro_ciclo. */
-	static final String MC_VISIVEL_ATLETA = "(m.estado = 'PUBLICADO' or (m.estado = 'CANCELADO' "
-			+ "and coalesce(m.estado_antes_cancelamento, 'PUBLICADO') = 'PUBLICADO'))";
+	/** O atleta (e o STAFF) so ve micro ciclos publicados: nem rascunho, nem em aprovacao, nem cancelados. Alias m = micro_ciclo. */
+	static final String MC_VISIVEL_ATLETA = "(m.estado = 'PUBLICADO')";
 
 	private static final String MSG_SUBMETA = "Submeta primeiro o micro ciclo para aprovação.";
 
@@ -3685,6 +3688,9 @@ public class MicroCicloHelper {
 			if (!parmIdentidade.isAdmin() && (RASCUNHO.equals(t.estadoBD) || RASCUNHO.equals(t.mcEstado))) {
 				throw new AcessoNegadoException();
 			}
+			if (parmIdentidade.isStaff() && (!PUBLICADO.equals(t.mcEstado) || CANCELADO.equals(t.estadoBD))) {
+				throw new AcessoNegadoException();
+			}
 			for (Treino s : listaTreinos(conn, parmIdentidade, t.d.getIdMicroCiclo())) {
 				if (s.d.getId() == parmIdTreino) {
 					t = s;
@@ -4989,7 +4995,7 @@ public class MicroCicloHelper {
 		PreparedStatement preparedStatement = conn.prepareStatement(SQL_TREINO + "and t.`data` between ? and ? "
 				// v9 (Z3, Z4): so micro ciclos visiveis ao atleta; Pendente/Rejeitado ja aprovado antes = "em revisao"
 				+ "and " + MC_VISIVEL_ATLETA + " and t.data_aprovacao is not null "
-				+ "and (t.estado in ('APROVADO', 'CANCELADO') or (t.estado in ('PENDENTE', 'REJEITADO') "
+				+ "and (t.estado = 'APROVADO' or (t.estado in ('PENDENTE', 'REJEITADO') "
 				+ "and m.estado = 'PUBLICADO')) and exists (select 1 "
 				+ "from treino_convocado tc inner join jogador j on j.id = tc.id_jogador where tc.id_treino = t.id "
 				+ "and tc.id_jogador = ? and tc.estado = '1' and j.estado = '1' and (tc.origem = 'ACRESCENTADO' "
