@@ -5,6 +5,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 import org.springframework.stereotype.Component;
 
@@ -192,7 +195,8 @@ public class EquipaHelper {
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn
 					.prepareStatement("select *from escalao_epoca inner join \r\n"
-							+ " epoca ON estado='1' and tenant_id=? and epoca.id=escalao_epoca.id_epoca");
+							+ " epoca ON estado='1' and tenant_id=? and epoca.id=escalao_epoca.id_epoca"
+							+ " order by escalao_epoca.ordem is null, escalao_epoca.ordem, escalao_epoca.id");
 
 			preparedStatement.setInt(1, parmTenantID);
 			ResultSet rs = preparedStatement.executeQuery();
@@ -411,6 +415,47 @@ public class EquipaHelper {
 
 		} catch (SQLException e) {
 			// TODO Auto-generated catch block
+			e.printStackTrace();
+			return false;
+		}
+	}
+
+	/**
+	 * Grava a ordem das equipas da epoca atual: a posicao na lista passa a ser a ordem.
+	 *
+	 * @return false se a lista nao tem exatamente as equipas da epoca atual do tenant (nada e gravado)
+	 */
+	public boolean ordenaEquipas(List<Integer> parmIds, int parmTenantID) {
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement preparedStatement = conn.prepareStatement("select ee.id from escalao_epoca ee "
+					+ "inner join epoca e on e.id=ee.id_epoca where e.estado='1' and e.tenant_id=?");
+			preparedStatement.setInt(1, parmTenantID);
+			ResultSet rs = preparedStatement.executeQuery();
+			Set<Integer> atuais = new HashSet<>();
+			while (rs.next()) {
+				atuais.add(rs.getInt(1));
+			}
+			if (parmIds == null || parmIds.size() != atuais.size() || !atuais.equals(new HashSet<>(parmIds))) {
+				return false;
+			}
+			conn.setAutoCommit(false);
+			try {
+				preparedStatement = conn.prepareStatement("update escalao_epoca set ordem=? where id=?");
+				for (int i = 0; i < parmIds.size(); i++) {
+					preparedStatement.setInt(1, i + 1);
+					preparedStatement.setInt(2, parmIds.get(i));
+					preparedStatement.addBatch();
+				}
+				preparedStatement.executeBatch();
+				conn.commit();
+			} catch (SQLException e) {
+				conn.rollback();
+				throw e;
+			} finally {
+				conn.setAutoCommit(true);
+			}
+			return true;
+		} catch (SQLException e) {
 			e.printStackTrace();
 			return false;
 		}

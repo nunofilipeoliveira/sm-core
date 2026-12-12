@@ -190,7 +190,7 @@ public class LoginHelper {
 								+ "inner join escalao_epoca ee on ue.id_escalao_epoca=ee.id \r\n"
 								+ "inner join epoca e on e.id =ee.id_epoca\r\n"
 								+ "inner join escalao e2 on ee.id_escalao =e2.id \r\n"
-								+ "where e.estado ='1' and ue.id_utilizador=?");
+								+ "where e.estado ='1' and ue.id_utilizador=? order by ee.ordem is null, ee.ordem, ee.id");
 				psEscaloes.setInt(1, loginData.getId());
 				ResultSet rsEscaloes = psEscaloes.executeQuery();
 				while (rsEscaloes.next()) {

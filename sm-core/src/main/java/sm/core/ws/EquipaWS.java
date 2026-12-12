@@ -395,6 +395,15 @@ public class EquipaWS {
 		return "";
 	}
 
+	/** Ordem das equipas da epoca atual (lista de ids pela nova ordem). */
+	@PutMapping("/ordenarEquipas/{tenant_id}")
+	@ResponseBody
+	public ResponseEntity<Boolean> ordenarEquipas(@PathVariable String tenant_id, @RequestBody java.util.List<Integer> parmIds) {
+		log.info("ordenarEquipas | Start | tenant_ID:" + tenant_id);
+		boolean sucesso = equipaHelper.ordenaEquipas(parmIds, Integer.valueOf(tenant_id));
+		return sucesso ? ResponseEntity.ok(true) : ResponseEntity.status(HttpStatus.CONFLICT).body(false);
+	}
+
 	@PutMapping("/getAllEpocas/{tenant_id}")
 	@ResponseBody
 	public String getAllEpocas(@PathVariable String tenant_id) {

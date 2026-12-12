@@ -222,6 +222,7 @@ public final class RegrasAcesso {
                 .superUtilizador();
         admin("/createEscalaoEpoca/{tenant_id}").tenant("tenant_id").superUtilizador();
         admin("/deleteEscalaoEpoca/{tenant_id}").tenant("tenant_id").superUtilizador();
+        admin("/ordenarEquipas/{tenant_id}").tenant("tenant_id");
         staff("/addStaff/{tenant_id}/{utilizador_id}").tenant("tenant_id").utilizador("utilizador_id")
                 .permissao(EDITAR_FICHAS);
         staff("/addJogador/{tenant_id}/{utilizador_id}").tenant("tenant_id").utilizador("utilizador_id")
