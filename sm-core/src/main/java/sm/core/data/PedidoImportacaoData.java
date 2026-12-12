@@ -58,7 +58,7 @@ public class PedidoImportacaoData {
 		this.linhas = linhas;
 	}
 
-	/** Uma linha do ficheiro. acao, idExistente, idsVistos e atualizar so na gravacao. */
+	/** Uma linha do ficheiro. acao, idsVistos e atualizar so na gravacao; idExistente com manual tambem na validacao. */
 	public static class Linha {
 
 		private int linha;
@@ -67,6 +67,8 @@ public class PedidoImportacaoData {
 		private int idExistente;
 		private List<Integer> idsVistos = new ArrayList<>();
 		private List<String> atualizar = new ArrayList<>();
+		/** Associacao manual: o admin escolheu o registo idExistente (validar e gravar). */
+		private boolean manual;
 
 		public Linha() {
 		}
@@ -117,6 +119,14 @@ public class PedidoImportacaoData {
 
 		public void setAtualizar(List<String> atualizar) {
 			this.atualizar = atualizar;
+		}
+
+		public boolean isManual() {
+			return manual;
+		}
+
+		public void setManual(boolean manual) {
+			this.manual = manual;
 		}
 	}
 }

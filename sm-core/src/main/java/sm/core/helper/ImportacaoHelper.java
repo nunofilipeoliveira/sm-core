@@ -143,12 +143,20 @@ public class ImportacaoHelper {
 		if (ERRO.equals(identificacao.estado())) {
 			return erro(r, identificacao.mensagem());
 		}
-		if (CRIAR.equals(identificacao.estado())) {
+		Pessoa pessoa;
+		if (parmLinha.isManual()) {
+			pessoa = escolhaManual(ctx, identificacao, parmLinha.getIdExistente());
+			if (pessoa == null) {
+				return erro(r, mensagemManual(identificacao, parmLinha.getIdExistente()));
+			}
+			// a escolha do admin vale como identificacao certa: nao volta a ser "possivel duplicado"
+			identificacao = new Identificacao(ATUALIZAR, List.of(pessoa), "");
+		} else if (CRIAR.equals(identificacao.estado())) {
 			r.setEstado(CRIAR);
 			return r;
+		} else {
+			pessoa = identificacao.candidatos().get(0);
 		}
-
-		Pessoa pessoa = identificacao.candidatos().get(0);
 		Integer outra = ctx.idsUsados.putIfAbsent(pessoa.id, parmLinha.getLinha());
 		if (outra != null) {
 			return erro(r, "Repetida da linha " + outra);
@@ -214,13 +222,15 @@ public class ImportacaoHelper {
 				return mudou(r);
 			}
 		} else {
-			boolean aceite = (ATUALIZAR.equals(identificacao.estado())
-					|| POSSIVEL_DUPLICADO.equals(identificacao.estado()))
-					&& identificacao.candidatos().get(0).id == parmLinha.getIdExistente();
-			if (!aceite) {
+			if (parmLinha.isManual()) {
+				alvo = escolhaManual(ctx, identificacao, parmLinha.getIdExistente());
+			} else if ((ATUALIZAR.equals(identificacao.estado()) || POSSIVEL_DUPLICADO.equals(identificacao.estado()))
+					&& identificacao.candidatos().get(0).id == parmLinha.getIdExistente()) {
+				alvo = identificacao.candidatos().get(0);
+			}
+			if (alvo == null) {
 				return mudou(r);
 			}
-			alvo = identificacao.candidatos().get(0);
 			Integer outra = ctx.idsUsados.putIfAbsent(alvo.id, parmLinha.getLinha());
 			if (outra != null) {
 				return erro(r, "Repetida da linha " + outra);
@@ -631,6 +641,30 @@ public class ImportacaoHelper {
 			return new Identificacao(POSSIVEL_DUPLICADO, porNome, "");
 		}
 		return new Identificacao(CRIAR, List.of(), "");
+	}
+
+	/**
+	 * Associacao manual: o admin escolhe o registo quando a linha nao foi reconhecida (Criar) ou e um possivel
+	 * duplicado. So registos do tenant (ctx.pessoas); se a licenca/NIF ja aponta para outro registo, nao aceita.
+	 *
+	 * @return o registo escolhido, ou null se a escolha nao e valida
+	 */
+	private static Pessoa escolhaManual(Contexto ctx, Identificacao parmIdentificacao, int parmId) {
+		if (parmId <= 0 || ERRO.equals(parmIdentificacao.estado())) {
+			return null;
+		}
+		if (ATUALIZAR.equals(parmIdentificacao.estado()) && parmIdentificacao.candidatos().get(0).id != parmId) {
+			return null;
+		}
+		return ctx.pessoas.stream().filter(p -> p.id == parmId).findFirst().orElse(null);
+	}
+
+	private static String mensagemManual(Identificacao parmIdentificacao, int parmId) {
+		if (ATUALIZAR.equals(parmIdentificacao.estado())) {
+			return "A licença ou o NIF desta linha já correspondem a outro registo (id "
+					+ parmIdentificacao.candidatos().get(0).id + ").";
+		}
+		return "O registo escolhido não existe neste clube.";
 	}
 
 	private static List<Pessoa> filtra(Contexto ctx, Predicate<Pessoa> parmFiltro) {
