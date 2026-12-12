@@ -200,8 +200,8 @@ public final class RegrasAcesso {
 
         // ClubeWS e listas globais
         staffEAtleta("/getClube/{id}").paraStaff();
-        staff("/getAllClubes").paraStaff();
-        staff("/updateClube");
+        staffEAtleta("/getAllClubes").paraStaff();
+        staff("/updateClube").paraStaff();
         staff("/getEscaloes");
         staff("/getAllCompeticoes").paraStaff();
         staff("/getPresenca");
@@ -243,7 +243,7 @@ public final class RegrasAcesso {
         // FicheirosWS
         staffEAtleta("/uploadfoto/{nomeFoto}/{tenantId}").tenant("tenantId").fotoAtleta("nomeFoto")
                 .permissao(EDITAR_FICHAS);
-        staff("/uploadLogo/{nomeFoto}/{tenantId}").tenant("tenantId");
+        staff("/uploadLogo/{nomeFoto}/{tenantId}").tenant("tenantId").paraStaff();
 
         // JogoWS
         staff("/getAllJogosByEquipa/{id}").recurso(TipoRecurso.EQUIPA, "id").paraStaff().permissao(VER_JOGOS);
