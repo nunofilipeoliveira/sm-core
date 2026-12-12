@@ -301,9 +301,9 @@ public final class RegrasAcesso {
                 .permissao(GERIR_PRESENCAS);
         staff("/dashboard/getAbsencePercentage/{parmEquipaID}").recurso(TipoRecurso.EQUIPA, "parmEquipaID")
                 .permissao(GERIR_PRESENCAS);
-        // dashboard-treinos (E1): sem paraStaff(); identidade, tenant e equipa tambem no controller
+        // dashboard-treinos (E1): STAFF so nas equipas da conta (recurso); identidade, tenant e equipa tambem no controller
         staff("/dashboard/resumoTreinos/{tenantId}/{idEquipa}/{periodo}").tenant("tenantId")
-                .recurso(TipoRecurso.EQUIPA, "idEquipa").permissao(GERIR_PRESENCAS);
+                .recurso(TipoRecurso.EQUIPA, "idEquipa").paraStaff().permissao(GERIR_PRESENCAS);
 
         // LoginWS (gestao de contas: so ADMIN)
         admin("/getAllUser/{parmTenantId}").tenant("parmTenantId");
@@ -397,8 +397,9 @@ public final class RegrasAcesso {
         admin("/setCorEquipa/{tenantId}").tenant("tenantId");
         staff("/getTreinosEquipaDia/{tenantId}/{idEquipa}/{data}").tenant("tenantId")
                 .recurso(TipoRecurso.EQUIPA, "idEquipa").paraStaff();
-        // dashboard-treinos (E2): sem paraStaff() nem permissao (so a funcionalidade, no controller)
-        staff("/getProximosTreinos/{tenantId}/{idEquipa}").tenant("tenantId").recurso(TipoRecurso.EQUIPA, "idEquipa");
+        // dashboard-treinos (E2): sem permissao (so a funcionalidade, no controller); STAFF so nas equipas da conta
+        staff("/getProximosTreinos/{tenantId}/{idEquipa}").tenant("tenantId").recurso(TipoRecurso.EQUIPA, "idEquipa")
+                .paraStaff();
         staff("/getPresencaTreino/{tenantId}/{idTreino}").tenant("tenantId").recurso(TipoRecurso.TREINO, "idTreino").paraStaff()
                 .permissao(GERIR_PRESENCAS);
         staff("/marcarPresencaTreino/{tenantId}/{idTreino}").tenant("tenantId").recurso(TipoRecurso.TREINO, "idTreino").paraStaff()

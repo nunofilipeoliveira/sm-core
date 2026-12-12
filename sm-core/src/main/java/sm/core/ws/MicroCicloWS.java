@@ -30,6 +30,7 @@ import sm.core.helper.IndisponibilidadeHelper;
 import sm.core.helper.MicroCicloHelper;
 import sm.core.security.AcessoNegadoException;
 import sm.core.security.Identidade;
+import sm.core.security.TipoRecurso;
 import sm.core.security.PedidoInvalidoException;
 
 /**
@@ -312,7 +313,8 @@ public class MicroCicloWS {
 	public String getProximosTreinos(@PathVariable String tenantId, @PathVariable String idEquipa,
 			HttpServletRequest request) {
 		Identidade identidade = semAtleta(exige(request, tenantId));
-		if (identidade.isStaff()) {
+		if (identidade.isStaff() && !autorizacaoHelper.temAcessoAoRecurso(identidade, TipoRecurso.EQUIPA,
+				numero(idEquipa, "Equipa"))) {
 			throw new AcessoNegadoException();
 		}
 		log.info("MicroCicloWS | getProximosTreinos | idEquipa:{}", idEquipa);

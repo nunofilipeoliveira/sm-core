@@ -260,11 +260,11 @@ public class PresencaWS {
 	public String resumoTreinos(@PathVariable String tenantId, @PathVariable String idEquipa,
 			@PathVariable String periodo, HttpServletRequest request) {
 		Identidade identidade = autorizacaoHelper.exigeIdentidade(request, MicroCicloWS.numero(tenantId, "Tenant"));
-		if (identidade.isStaff() || identidade.isAtleta()) {
+		if (identidade.isAtleta()) {
 			throw new AcessoNegadoException();
 		}
 		int equipa = MicroCicloWS.numero(idEquipa, "Equipa");
-		if (!autorizacaoHelper.pertenceAoTenant(TipoRecurso.EQUIPA, equipa, identidade.getTenantId())) {
+		if (!autorizacaoHelper.temAcessoAoRecurso(identidade, TipoRecurso.EQUIPA, equipa)) {
 			throw new AcessoNegadoException();
 		}
 		if (!DashboardHelper.PERIODOS.contains(periodo)) {
