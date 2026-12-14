@@ -210,7 +210,8 @@ public final class RegrasAcesso {
         staff("/getEquipa/{id}").recurso(TipoRecurso.EQUIPA, "id").paraStaff().permissao(VER_FICHAS);
         staff("/getEquipaLight/{id}").recurso(TipoRecurso.EQUIPA, "id").paraStaff();
         staff("/getEscalaoByEquipa/{parmEquipaId}").recurso(TipoRecurso.EQUIPA, "parmEquipaId");
-        staff("/getJogadoreDisponiveis/{id}/{all}/{tenant_id}").tenant("tenant_id").recurso(TipoRecurso.EQUIPA, "id");
+        // seletor de atletas (presencas, convocatorias): lista atletas de todos os escaloes do tenant; STAFF so a partir das suas equipas
+        staff("/getJogadoreDisponiveis/{id}/{all}/{tenant_id}").tenant("tenant_id").recurso(TipoRecurso.EQUIPA, "id").paraStaff();
         staff("/getAllStaffDisponivel/{tenant_id}/{idequipa}").tenant("tenant_id")
                 .recurso(TipoRecurso.EQUIPA, "idequipa");
         staff("/getAllJogadores/{tenant_id}").tenant("tenant_id");
