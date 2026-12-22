@@ -291,6 +291,7 @@ public class EquipaHelper {
 
 				tmpStaff = new StaffData(rs.getInt(4), rs.getString(5), rs.getString("tipo"), rs.getInt("id_Jogador"));
 				tmpStaff.setLicenca(rs.getString("licença"));
+				tmpStaff.setData_nascimento(rs.getInt("data_nascimento"));
 				equipaData.addStaff(tmpStaff);
 
 			}
