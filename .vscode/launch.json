@@ -8,7 +8,7 @@
             "cwd": "${workspaceFolder}",
             "mainClass": "sm.core.Start_SMCore",
             "projectName": "sm-core",
-            "args": "DEV --spring.datasource.password=123 --spring.datasource.url=jdbc:mysql://178.105.141.106:3306/teste --spring.mail.password=z4hyXkTb2H38TWA",
+            "args": "DEV --spring.datasource.password=123 --spring.datasource.url=jdbc:mysql://178.105.141.106:3306/teste --spring.mail.password=z4hyXkTb2H38TWA --whatsapp.token=EAAaOh6XFPg0BTaCr21o9ajurAhsQ5DuvOg9GVW5WhDJrMbkJIIdCvvFM409AdRqxZACDN9D821U8EGUxjdu4lZBvhUNZAIyfbx0QCAZBq8uGF07tiXGnSkgBbyqBdxFrcCL741kXJWZA77MvIBnLFPnw8tjDW7LZCJjD5Q50VtHZCZCy4JGRlP0fUZAwOdiJLhgZDZD --whatsapp.phone-number-id=1552644601258277",
             "envFile": "${workspaceFolder}/.env"
         },
                 {

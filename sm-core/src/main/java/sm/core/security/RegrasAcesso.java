@@ -439,6 +439,20 @@ public final class RegrasAcesso {
         admin("/validarImportacao/{tenantId}").tenant("tenantId").superUtilizador();
         admin("/gravarImportacao/{tenantId}").tenant("tenantId").superUtilizador();
 
+        // WhatsappWS (o controller exige sempre ADMIN, o tenant do token e super-utilizador)
+        admin("/getWhatsappConfig/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/setWhatsappAtivo/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/getWhatsappDestinatarios/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/addWhatsappDestinatario/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/removeWhatsappDestinatario/{tenantId}/{idDestinatario}").tenant("tenantId").superUtilizador();
+        admin("/enviarWhatsappTeste/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/getWhatsappEnvios/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/setWhatsappContactos/{tenantId}/{idDestinatario}").tenant("tenantId").superUtilizador();
+        admin("/getWhatsappMembrosEquipa/{tenantId}/{idDestinatario}").tenant("tenantId").superUtilizador();
+        admin("/setWhatsappTelemovel/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/setWhatsappContactosMembro/{tenantId}/{idDestinatario}/{idJogador}").tenant("tenantId").superUtilizador();
+        admin("/removeWhatsappContactosMembro/{tenantId}/{idDestinatario}/{idJogador}").tenant("tenantId").superUtilizador();
+
         // NotificacaoWS (so as do proprio utilizador; v5: tambem o ATLETA, so as de convocatoria)
         staffEAtleta("/getNotificacoesNaoLidas/{tenantId}").tenant("tenantId").paraStaff();
         staffEAtleta("/getNotificacoes/{tenantId}").tenant("tenantId").paraStaff();

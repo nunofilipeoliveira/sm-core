@@ -133,6 +133,9 @@ public class MicroCicloHelper {
 	@Autowired
 	private PermissaoHelper permissaoHelper;
 
+	@Autowired
+	private WhatsappHelper whatsappHelper;
+
 	public MicroCicloHelper(DBUtils dbUtils) {
 		this.dbUtils = dbUtils;
 	}
@@ -1651,6 +1654,7 @@ public class MicroCicloHelper {
 			sm.core.data.PedidoPublicarData parmPedido) {
 		int tenant = parmIdentidade.getTenantId();
 		int utilizador = parmIdentidade.getIdUtilizador();
+		Set<Integer> equipasComSessoes = new HashSet<>();
 		int segunda = emTransacao("publica", conn -> {
 			MicroCicloData mc = carregaMicroCiclo(conn, parmIdMicroCiclo, tenant);
 			if (RASCUNHO.equals(mc.getEstado())) {
@@ -1730,6 +1734,9 @@ public class MicroCicloHelper {
 					n++;
 					if (!t.evento()) {
 						aprovadas.add(t);
+						if (t.d.getIdEquipa() > 0) {
+							equipasComSessoes.add(t.d.getIdEquipa());
+						}
 					}
 				}
 			}
@@ -1740,6 +1747,12 @@ public class MicroCicloHelper {
 			return mc.getDataInicio();
 		});
 		log.info("MicroCicloHelper | publica | tenant:{} microCiclo:{}", tenant, parmIdMicroCiclo);
+		try {
+			whatsappHelper.notificaPublicacao(tenant, parmIdMicroCiclo, segunda, equipasComSessoes, utilizador);
+		} catch (RuntimeException e) { // o WhatsApp nunca afeta a publicacao (R10)
+			log.warn("MicroCicloHelper | publica | tenant:{} microCiclo:{} WhatsApp nao agendado: {}", tenant,
+					parmIdMicroCiclo, e.getClass().getSimpleName());
+		}
 		return getSemana(parmIdentidade, segunda);
 	}
 
