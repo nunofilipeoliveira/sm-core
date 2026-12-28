@@ -46,6 +46,9 @@ public class Auth {
             "/sm/createuser",
             "/sm/sonda",
             "/sm/helloworld",
+            "/sm/entradaPasskeyDisponivel",
+            "/sm/entradaPasskeyDesafio",
+            "/sm/entradaPasskeyVerificar",
             "/actuator",
             "/ws-tournament"));
 

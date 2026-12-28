@@ -45,9 +45,10 @@ public class RateLimit {
     private Rule login = Rule.of("login", 15, 0.5, 4,
             "/sm/login", "/sm/activateuser", "/sm/getcode", "/sm/resetPWD",
             "/sm/updateUser", "/sm/updateUserWithEscaloes", "/sm/createuser",
-            "/sm/createUtilizador");
+            "/sm/createUtilizador", "/sm/entradaPasskeyDesafio", "/sm/entradaPasskeyVerificar",
+            "/sm/registoPasskeyDesafio", "/sm/registoPasskeyVerificar");
     private Rule session = Rule.of("session", 150, 15, 20,
-            "/sm/isAuthenticated", "/sm/extendSession");
+            "/sm/isAuthenticated", "/sm/extendSession", "/sm/entradaPasskeyDisponivel");
     private Rule email = Rule.of("email", 3, 0.02, 2, "/sm/reenviarEmailAtivacao");
     private Rule upload = Rule.of("upload", 30, 0.5, 3, "/sm/uploadfoto", "/sm/uploadLogo");
     private Rule probe = Rule.of("probe", 30, 1, 5, "/sm/sonda");

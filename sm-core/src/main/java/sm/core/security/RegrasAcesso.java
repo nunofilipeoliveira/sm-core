@@ -352,6 +352,19 @@ public final class RegrasAcesso {
         admin("/getcode/{parmCode}");
         admin("/gethistoricoLogins").superUtilizador();
 
+        // PasskeyWS (as entradaPasskey* sao publicas; o controller exige sempre identidade, tenant e, nas de ADMIN,
+        // o perfil e a conta do tenant)
+        staffEAtleta("/registoPasskeyDesafio/{tenantId}").tenant("tenantId").paraStaff();
+        staffEAtleta("/registoPasskeyVerificar/{tenantId}").tenant("tenantId").paraStaff();
+        staffEAtleta("/getMinhasPasskeys/{tenantId}").tenant("tenantId").paraStaff();
+        staffEAtleta("/removeMinhaPasskey/{tenantId}/{idPasskey}").tenant("tenantId").paraStaff();
+        admin("/getPasskeysUtilizador/{parmUserId}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.UTILIZADOR, "parmUserId");
+        admin("/removePasskeyUtilizador/{parmUserId}/{idPasskey}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.UTILIZADOR, "parmUserId");
+        admin("/removeTodasPasskeysUtilizador/{parmUserId}/{parmTenantId}").tenant("parmTenantId")
+                .recurso(TipoRecurso.UTILIZADOR, "parmUserId");
+
         // FuncionalidadeWS (o controller exige sempre identidade, tenant e, nas de ADMIN, o perfil)
         staffEAtleta("/getFuncionalidades/{tenantId}").tenant("tenantId").paraStaff();
         admin("/getFuncionalidadesAdmin/{tenantId}").tenant("tenantId");

@@ -1,5 +1,7 @@
 package sm.core.ws;
 
+import java.util.ArrayList;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +56,11 @@ public class FuncionalidadeWS {
 		return identidade;
 	}
 
+	private boolean isSuperUtilizador(Identidade parmIdentidade) {
+		return autorizacaoHelper.isSuperUtilizador(parmIdentidade.getTenantId(), parmIdentidade.getUser(),
+				parmIdentidade.getPerfil());
+	}
+
 	private static String json(Object parmValor, String parmMetodo) {
 		try {
 			return new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(parmValor);
@@ -77,7 +84,12 @@ public class FuncionalidadeWS {
 	public String getFuncionalidadesAdmin(@PathVariable String tenantId, HttpServletRequest request) {
 		Identidade identidade = exigeAdmin(request, tenantId);
 		log.info("FuncionalidadeWS | getFuncionalidadesAdmin | tenant:{}", identidade.getTenantId());
-		return json(funcionalidadeHelper.getFuncionalidadesAdmin(identidade.getTenantId()), "getFuncionalidadesAdmin");
+		ArrayList<FuncionalidadeData> lista = funcionalidadeHelper.getFuncionalidadesAdmin(identidade.getTenantId());
+		if (!isSuperUtilizador(identidade)) {
+			// o codigo vem da BD, por isso e canonico
+			lista.removeIf(f -> FuncionalidadeHelper.SO_SUPER_UTILIZADOR.contains(f.getCodigo()));
+		}
+		return json(lista, "getFuncionalidadesAdmin");
 	}
 
 	@PutMapping("/setFuncionalidade/{tenantId}")
@@ -91,8 +103,15 @@ public class FuncionalidadeWS {
 		log.info("FuncionalidadeWS | setFuncionalidade | tenant:{} codigo:{} ativo:{} utilizador:{}",
 				identidade.getTenantId(), parmFuncionalidade.getCodigo(), parmFuncionalidade.isAtivo(),
 				identidade.getIdUtilizador());
-		FuncionalidadeData item = funcionalidadeHelper.setFuncionalidade(identidade.getTenantId(),
-				parmFuncionalidade.getCodigo(), parmFuncionalidade.isAtivo(), identidade.getIdUtilizador());
+		FuncionalidadeData item;
+		try {
+			item = funcionalidadeHelper.setFuncionalidade(identidade.getTenantId(), parmFuncionalidade.getCodigo(),
+					parmFuncionalidade.isAtivo(), identidade.getIdUtilizador(), isSuperUtilizador(identidade));
+		} catch (AcessoNegadoException e) {
+			// recusa em qualquer modo (tambem REPORT), com o log "negado"
+			autorizacaoHelper.negaSempre(identidade, request, "super-utilizador");
+			throw e;
+		}
 		return json(item, "setFuncionalidade");
 	}
 }

@@ -5,6 +5,16 @@ public class HistoricoLoginData {
 	private String nome;
 	private String dataHistorico;
 	private String tenant_name;
+	// PALAVRA_PASSE ou PASSKEY (logins.metodo, V27)
+	private String metodo;
+
+	public String getMetodo() {
+		return metodo;
+	}
+
+	public void setMetodo(String metodo) {
+		this.metodo = metodo;
+	}
 
 	public HistoricoLoginData(String nome, java.sql.Timestamp timestamp, String tenant_name) {
 		super();

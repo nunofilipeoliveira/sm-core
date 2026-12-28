@@ -63,6 +63,12 @@ public class LoginHelper {
 	@Autowired
 	private SecurityProperties securityProperties;
 
+	@Autowired
+	private AutorizacaoHelper autorizacaoHelper;
+
+	@Autowired
+	private PasskeyHelper passkeyHelper;
+
 	public boolean isAuthenticated(String token) {
 
 		boolean isValid = TokenValidator.isTokenValid(token);
@@ -133,16 +139,21 @@ public class LoginHelper {
 		return rs.wasNull() ? null : valor;
 	}
 
+	/** Conta para a entrada (palavra-passe ou passkey), sem o where. */
+	private static final String SQL_CONTA_ENTRADA = "select uti.id, uti.user, uti.password, uti.nome, uti.perfil, uti.id_jogador,\r\n"
+			+ "j.estado jogador_estado, j.tenant_id jogador_tenant_id,\r\n"
+			+ "uti.id_staff, s.estado staff_estado, s.tenant_id staff_tenant_id from utilizadores uti\r\n"
+			+ "left join jogador j on j.id=uti.id_jogador\r\n"
+			+ "left join staff s on s.id=uti.id_staff\r\n";
+
+	public static final String METODO_PALAVRA_PASSE = "PALAVRA_PASSE";
+	public static final String METODO_PASSKEY = "PASSKEY";
+
 	public LoginData Dologin(String parmUser, String parmPWD, int parmTenant_id) {
 
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn.prepareStatement(
-					"select uti.id, uti.user, uti.password, uti.nome, uti.perfil, uti.id_jogador,\r\n"
-							+ "j.estado jogador_estado, j.tenant_id jogador_tenant_id,\r\n"
-							+ "uti.id_staff, s.estado staff_estado, s.tenant_id staff_tenant_id from utilizadores uti\r\n"
-							+ "left join jogador j on j.id=uti.id_jogador\r\n"
-							+ "left join staff s on s.id=uti.id_staff\r\n"
-							+ "where uti.estado='1' and uti.user=? and uti.tenant_id=?");
+					SQL_CONTA_ENTRADA + "where uti.estado='1' and uti.user=? and uti.tenant_id=?");
 
 			preparedStatement.setString(1, parmUser);
 			preparedStatement.setInt(2, parmTenant_id);
@@ -162,68 +173,14 @@ public class LoginHelper {
 				return null;
 			}
 
-			// A password nunca vai na resposta (R19)
-			LoginData loginData = new LoginData(rs.getInt("id"), rs.getString("nome"), rs.getString("user"), null,
-					null, rs.getString("perfil"));
-			Integer idJogador = null;
-
-			if (isPerfilAtleta(loginData.getPerfil())) {
-				idJogador = getInteger(rs, "id_jogador");
-				if (!isJogadorAtletaValido(idJogador, rs.getString("jogador_estado"), rs.getInt("jogador_tenant_id"),
-						parmTenant_id)) {
-					// mesma resposta que credenciais erradas (R8)
-					log.info("Dologin | Atleta sem acesso (jogador inativo, de outro tenant ou tenant sem atletas): "
-							+ parmUser);
-					return null;
-				}
-				loginData.setIdJogador(idJogador);
-			} else {
-				if (!isContaStaffValida(loginData.getPerfil(), getInteger(rs, "id_staff"), rs.getString("staff_estado"),
-						rs.getInt("staff_tenant_id"), parmTenant_id)) {
-					// mesma resposta que credenciais erradas (R7)
-					log.info("Dologin | Conta de staff sem acesso (ficha inativa, de outro tenant ou tenant sem staff): "
-							+ parmUser);
-					return null;
-				}
-				PreparedStatement psEscaloes = conn.prepareStatement(
-						"select ee.id idescalao_epoca, ee.nome desctivoescalao from utilizadores_escalao ue\r\n"
-								+ "inner join escalao_epoca ee on ue.id_escalao_epoca=ee.id \r\n"
-								+ "inner join epoca e on e.id =ee.id_epoca\r\n"
-								+ "inner join escalao e2 on ee.id_escalao =e2.id \r\n"
-								+ "where e.estado ='1' and ue.id_utilizador=? order by ee.ordem is null, ee.ordem, ee.id");
-				psEscaloes.setInt(1, loginData.getId());
-				ResultSet rsEscaloes = psEscaloes.executeQuery();
-				while (rsEscaloes.next()) {
-					loginData.adicionarEscalaoEpoca(rsEscaloes.getInt("idescalao_epoca"),
-							rsEscaloes.getString("desctivoescalao"));
-				}
-				// sem escalao na epoca ativa: login recusado (regra atual)
-				if (loginData.getEscalaoEpoca().isEmpty()) {
-					return null;
-				}
-			}
-
-			loginData.setToken(TokenGenerator.generateToken(new Identidade(loginData.getId(), loginData.getUser(),
-					parmTenant_id, loginData.getPerfil(), idJogador)));
+			LoginData loginData = concluiEntrada(conn, rs, parmTenant_id, parmUser, METODO_PALAVRA_PASSE);
 
 			// MIGRACAO LAZY: se a password ainda estava em texto simples fica
-			// encriptada (BCrypt) a partir deste login, sem obrigar a reset.
-			if (!PasswordUtils.isEncoded(storedPassword)) {
+			// encriptada (BCrypt) a partir deste login, sem obrigar a reset (nao toca nas passkeys).
+			if (loginData != null && !PasswordUtils.isEncoded(storedPassword)) {
 				updatePWD(loginData.getId(), parmPWD);
 				log.info("Dologin | Password do utilizador " + parmUser + " migrada para BCrypt.");
 			}
-
-			// regista histórico de acesso
-
-			PreparedStatement preparedStatement2 = conn
-					.prepareStatement("insert into logins values (?, now(), ?,?)");
-
-			preparedStatement2.setInt(1, loginData.getId());
-			preparedStatement2.setString(2, parmUser);
-			// extrai o tenant name
-			preparedStatement2.setString(3,
-					tenantProperties.getTenant_id().get(String.valueOf(parmTenant_id)).get("name"));
-			preparedStatement2.executeUpdate();
 
 			return loginData;
 
@@ -232,6 +189,101 @@ public class LoginHelper {
 		}
 
 		return null;
+	}
+
+	/** Entrada por passkey (conta ja provada pelo PasskeyHelper): as mesmas regras e o mesmo fim do Dologin (R8). */
+	public LoginData entradaPasskey(int parmIdUtilizador, int parmTenant_id) {
+
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement preparedStatement = conn.prepareStatement(
+					SQL_CONTA_ENTRADA + "where uti.estado='1' and uti.id=? and uti.tenant_id=?");
+			preparedStatement.setInt(1, parmIdUtilizador);
+			preparedStatement.setInt(2, parmTenant_id);
+			ResultSet rs = preparedStatement.executeQuery();
+
+			if (rs == null || !rs.next()) {
+				return null;
+			}
+			return concluiEntrada(conn, rs, parmTenant_id, rs.getString("user"), METODO_PASSKEY);
+
+		} catch (SQLException e) {
+			log.error("Erro em entradaPasskey: " + e.getMessage(), e);
+		}
+
+		return null;
+	}
+
+	/**
+	 * Fim comum das entradas (D6): regras de ATLETA/staff e equipas, token, super-utilizador e registo em logins.
+	 * {@code null} nas mesmas recusas de sempre.
+	 */
+	private LoginData concluiEntrada(Connection conn, ResultSet rs, int parmTenant_id, String parmUser,
+			String parmMetodo) throws SQLException {
+		// A password nunca vai na resposta (R19)
+		LoginData loginData = new LoginData(rs.getInt("id"), rs.getString("nome"), rs.getString("user"), null,
+				null, rs.getString("perfil"));
+		Integer idJogador = null;
+
+		if (isPerfilAtleta(loginData.getPerfil())) {
+			idJogador = getInteger(rs, "id_jogador");
+			if (!isJogadorAtletaValido(idJogador, rs.getString("jogador_estado"), rs.getInt("jogador_tenant_id"),
+					parmTenant_id)) {
+				// mesma resposta que credenciais erradas (R8)
+				log.info("Dologin | Atleta sem acesso (jogador inativo, de outro tenant ou tenant sem atletas): "
+						+ parmUser);
+				return null;
+			}
+			loginData.setIdJogador(idJogador);
+		} else {
+			if (!isContaStaffValida(loginData.getPerfil(), getInteger(rs, "id_staff"), rs.getString("staff_estado"),
+					rs.getInt("staff_tenant_id"), parmTenant_id)) {
+				// mesma resposta que credenciais erradas (R7)
+				log.info("Dologin | Conta de staff sem acesso (ficha inativa, de outro tenant ou tenant sem staff): "
+						+ parmUser);
+				return null;
+			}
+			PreparedStatement psEscaloes = conn.prepareStatement(
+					"select ee.id idescalao_epoca, ee.nome desctivoescalao from utilizadores_escalao ue\r\n"
+							+ "inner join escalao_epoca ee on ue.id_escalao_epoca=ee.id \r\n"
+							+ "inner join epoca e on e.id =ee.id_epoca\r\n"
+							+ "inner join escalao e2 on ee.id_escalao =e2.id \r\n"
+							+ "where e.estado ='1' and ue.id_utilizador=? order by ee.ordem is null, ee.ordem, ee.id");
+			psEscaloes.setInt(1, loginData.getId());
+			ResultSet rsEscaloes = psEscaloes.executeQuery();
+			while (rsEscaloes.next()) {
+				loginData.adicionarEscalaoEpoca(rsEscaloes.getInt("idescalao_epoca"),
+						rsEscaloes.getString("desctivoescalao"));
+			}
+			// sem escalao na epoca ativa: login recusado (regra atual)
+			if (loginData.getEscalaoEpoca().isEmpty()) {
+				return null;
+			}
+		}
+
+		loginData.setToken(TokenGenerator.generateToken(new Identidade(loginData.getId(), loginData.getUser(),
+				parmTenant_id, loginData.getPerfil(), idJogador)));
+		// o user vem da BD, como no token
+		loginData.setSuperUtilizador(autorizacaoHelper.isSuperUtilizador(parmTenant_id, loginData.getUser(),
+				loginData.getPerfil()));
+
+		registaLogin(conn, loginData.getId(), parmUser, parmTenant_id, parmMetodo);
+
+		return loginData;
+	}
+
+	/** Historico de acesso. Com lista de colunas; o metodo (V27) so e escrito na entrada por passkey. */
+	private void registaLogin(Connection conn, int parmIdUtilizador, String parmUser, int parmTenant_id,
+			String parmMetodo) throws SQLException {
+		PreparedStatement preparedStatement2 = conn.prepareStatement(METODO_PASSKEY.equals(parmMetodo)
+				? "insert into logins (id_utilizador, data, user, tenant_name, metodo) values (?, now(), ?, ?, 'PASSKEY')"
+				: "insert into logins (id_utilizador, data, user, tenant_name) values (?, now(), ?, ?)");
+
+		preparedStatement2.setInt(1, parmIdUtilizador);
+		preparedStatement2.setString(2, parmUser);
+		// extrai o tenant name
+		preparedStatement2.setString(3,
+				tenantProperties.getTenant_id().get(String.valueOf(parmTenant_id)).get("name"));
+		preparedStatement2.executeUpdate();
 	}
 
 	/**
@@ -458,6 +510,10 @@ public class LoginHelper {
 					preparedStatement.executeUpdate();
 				}
 			} else {
+				// redefinicao da palavra-passe (R18): as passkeys da conta deixam de valer
+				int removidas = passkeyHelper.removeTodasDaConta(conn, idExistente);
+				log.info("LoginHelper | createUtilizador | AUDITORIA | tenant={} conta={} acao=REMOVER_PASSKEYS_REDEFINICAO n={}",
+						parmTenantID, idExistente, removidas);
 				updatePWD(idExistente, password);
 				enableUser(idExistente);
 			}
@@ -1673,7 +1729,7 @@ public class LoginHelper {
 		ArrayList<HistoricoLoginData> listaHistorico = new ArrayList<HistoricoLoginData>();
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn
-					.prepareStatement("select * from logins order by data desc LIMIT 500");
+					.prepareStatement("select id_utilizador, data, user, tenant_name, metodo from logins order by data desc LIMIT 500");
 
 			ResultSet rs = preparedStatement.executeQuery();
 
@@ -1684,6 +1740,7 @@ public class LoginHelper {
 			while (rs.next()) {
 
 				hosHistoricoLoginData = new HistoricoLoginData(rs.getString("user"), rs.getTimestamp("data"), rs.getString("tenant_name"));
+				hosHistoricoLoginData.setMetodo(rs.getString("metodo"));
 				listaHistorico.add(hosHistoricoLoginData);
 			}
 

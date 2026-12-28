@@ -79,11 +79,7 @@ public class LoginWS {
 		
 		LoginData loginData = loginHelper.Dologin(loginRequest.getUser(), loginRequest.getPwd(),
 				loginRequest.getTenant_id());
-		if (loginData != null) {
-			// o user vem da BD, como no token
-			loginData.setSuperUtilizador(autorizacaoHelper.isSuperUtilizador(loginRequest.getTenant_id(),
-					loginData.getUser(), loginData.getPerfil()));
-		}
+		// o superUtilizador vem do LoginHelper (fim comum com a entrada por passkey)
 
 		ObjectMapper mapper = new ObjectMapper();
 

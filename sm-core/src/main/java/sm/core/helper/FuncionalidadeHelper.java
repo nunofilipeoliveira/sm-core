@@ -11,12 +11,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import sm.core.data.FuncionalidadeData;
+import sm.core.security.AcessoNegadoException;
 import sm.core.security.PedidoInvalidoException;
 
 /**
@@ -30,6 +32,11 @@ public class FuncionalidadeHelper {
 	private static final Logger log = LoggerFactory.getLogger(FuncionalidadeHelper.class);
 
 	public static final String MICRO_CICLO = "MICRO_CICLO";
+
+	public static final String LOGIN_PASSKEY = "LOGIN_PASSKEY";
+
+	/** So o super-utilizador liga/desliga (regra no codigo, comparada com o codigo lido da BD). */
+	public static final Set<String> SO_SUPER_UTILIZADOR = Set.of(LOGIN_PASSKEY);
 
 	private static final ZoneId LISBOA = ZoneId.of("Europe/Lisbon");
 
@@ -105,9 +112,10 @@ public class FuncionalidadeHelper {
 	 *
 	 * @return o item atualizado (como em getFuncionalidadesAdmin)
 	 * @throws PedidoInvalidoException codigo em falta ou desconhecido
+	 * @throws AcessoNegadoException codigo em SO_SUPER_UTILIZADOR e a conta nao e super-utilizador
 	 */
 	public FuncionalidadeData setFuncionalidade(int parmTenantId, String parmCodigo, boolean parmAtivo,
-			int parmIdUtilizador) {
+			int parmIdUtilizador, boolean parmSuperUtilizador) {
 		if (parmCodigo == null || parmCodigo.isBlank()) {
 			throw new PedidoInvalidoException("Código da funcionalidade em falta.");
 		}
@@ -117,7 +125,7 @@ public class FuncionalidadeHelper {
 			conn = dbUtils.getConnection();
 			conn.setAutoCommit(false);
 
-			PreparedStatement psId = conn.prepareStatement("select id from funcionalidade where codigo = ?");
+			PreparedStatement psId = conn.prepareStatement("select id, codigo from funcionalidade where codigo = ?");
 			psId.setString(1, parmCodigo.trim());
 			ResultSet rsId = psId.executeQuery();
 			if (!rsId.next()) {
@@ -125,6 +133,11 @@ public class FuncionalidadeHelper {
 				throw new PedidoInvalidoException("Funcionalidade desconhecida: " + parmCodigo);
 			}
 			int idFuncionalidade = rsId.getInt("id");
+			// codigo canonico da BD: a collation aceita variantes (maiusculas/acentos) do pedido
+			if (SO_SUPER_UTILIZADOR.contains(rsId.getString("codigo")) && !parmSuperUtilizador) {
+				conn.rollback();
+				throw new AcessoNegadoException();
+			}
 
 			PreparedStatement psEstado = conn.prepareStatement(
 					"insert into funcionalidade_tenant(id_funcionalidade, tenant_id, estado, data_alteracao, "
@@ -181,6 +194,8 @@ public class FuncionalidadeHelper {
 		item.setAlteradoPor(rs.getString("alterado_por"));
 		if (item.isAtivo() && MICRO_CICLO.equals(item.getCodigo())) {
 			item.setImpactoDesligar(impactoDesligarMicroCiclo(conn, parmTenantId));
+		} else if (item.isAtivo() && LOGIN_PASSKEY.equals(item.getCodigo())) {
+			item.setImpactoDesligar(impactoDesligarPasskey(conn, parmTenantId));
 		}
 		return item;
 	}
@@ -213,6 +228,23 @@ public class FuncionalidadeHelper {
 					+ " notificações por ler deixam de aparecer";
 		} catch (SQLException e) {
 			log.warn("FuncionalidadeHelper | impactoDesligarMicroCiclo | Sem contagens (V7 em falta?): {}",
+					e.getMessage());
+			return null;
+		}
+	}
+
+	/** Passkeys das contas do tenant. A tabela e da V27: sem ela devolve null, sem falhar a lista. */
+	private String impactoDesligarPasskey(Connection conn, int parmTenantId) {
+		try {
+			PreparedStatement ps = conn.prepareStatement("select count(*) from utilizadores_passkey p "
+					+ "inner join utilizadores u on u.id = p.id_utilizador where u.tenant_id = ?");
+			ps.setInt(1, parmTenantId);
+			ResultSet rs = ps.executeQuery();
+			int aparelhos = rs.next() ? rs.getInt(1) : 0;
+			return aparelhos + " aparelhos ativados neste clube deixam de poder entrar com a impressão digital; "
+					+ "as pessoas entram com a palavra-passe.";
+		} catch (SQLException e) {
+			log.warn("FuncionalidadeHelper | impactoDesligarPasskey | Sem contagem (V27 em falta?): {}",
 					e.getMessage());
 			return null;
 		}
