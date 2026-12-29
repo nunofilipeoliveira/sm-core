@@ -373,4 +373,15 @@ public class TreinoData {
 	public void setBalneariosNaoPermitidos(List<Integer> balneariosNaoPermitidos) {
 		this.balneariosNaoPermitidos = balneariosNaoPermitidos;
 	}
+
+	/** treinador-ve-rascunho (R13): so resposta, so ao ADMIN com o micro ciclo em Rascunho; nomes de quem ajustou. */
+	private List<String> ajustadoPor;
+
+	public List<String> getAjustadoPor() {
+		return ajustadoPor;
+	}
+
+	public void setAjustadoPor(List<String> ajustadoPor) {
+		this.ajustadoPor = ajustadoPor;
+	}
 }

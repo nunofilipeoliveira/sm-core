@@ -40,6 +40,7 @@ import sm.core.data.PedidoAusenciaData;
 import sm.core.data.PedidoConvocatoriaData;
 import sm.core.data.PedidoCopiaTreinoData;
 import sm.core.data.PedidoEstadoTreinoData;
+import sm.core.data.PedidoFisicosTreinoData;
 import sm.core.data.PedidoMicroCicloData;
 import sm.core.data.PresencaData;
 import sm.core.data.PresencaJogadorData;
@@ -1076,7 +1077,51 @@ public class MicroCicloHelper {
 				: jogosSemana(conn, parmIdentidade.getTenantId(), treinos.get(0).dataInicio, null);
 		avisos(treinos, convocatorias, jogos);
 		BalnearioHelper.preenche(conn, parmIdentidade.getTenantId(), parmIdentidade.isAdmin(), treinos, jogos);
+		// treinador-ve-rascunho (R13, T12): so ao ADMIN, com o micro ciclo em Rascunho
+		if (parmIdentidade.isAdmin() && !treinos.isEmpty() && RASCUNHO.equals(treinos.get(0).mcEstado)) {
+			Map<Integer, List<String>> ajustes = ajustadoPor(conn, parmIdMicroCiclo, parmIdentidade.getIdUtilizador());
+			for (Treino t : treinos) {
+				if (!t.ligado() && ajustes.containsKey(t.d.getId())) {
+					t.d.setAjustadoPor(ajustes.get(t.d.getId()));
+				}
+			}
+		}
 		return treinos;
+	}
+
+	/**
+	 * treinador-ve-rascunho (R13, T12): por principal, os nomes de quem (perfil nao ADMIN, nao o utilizador atual)
+	 * deixou ajustes no estado atual: convocados retirados/acrescentados, excluidos dos fisicos e fisicos criados.
+	 * So ids na uniao; u.nome so de utilizadores (colacoes diferentes, revisao I2).
+	 */
+	private static Map<Integer, List<String>> ajustadoPor(Connection conn, int parmIdMicroCiclo, int parmIdUtilizador)
+			throws SQLException {
+		Map<Integer, List<String>> ajustes = new HashMap<>();
+		try (PreparedStatement preparedStatement = conn.prepareStatement("select distinct a.id_principal, u.nome from ("
+				+ "select t.id as id_principal, tc.id_utilizador_alteracao as id_autor from treino_convocado tc "
+				+ "inner join treino t on t.id = tc.id_treino where t.id_micro_ciclo = ? "
+				+ "and (tc.estado = '0' or tc.origem = 'ACRESCENTADO') "
+				+ "union select f.id_treino_principal, x.id_utilizador_alteracao from treino_fisico_excluido x "
+				+ "inner join treino f on f.id = x.id_treino where f.id_micro_ciclo = ? "
+				+ "union select f.id_treino_principal, f.id_utilizador_criacao from treino f "
+				+ "where f.id_micro_ciclo = ? and f.id_treino_principal is not null) a "
+				+ "inner join utilizadores u on u.id = a.id_autor "
+				+ "where a.id_autor <> ? and upper(coalesce(u.perfil, '')) <> ? order by u.nome")) {
+			preparedStatement.setInt(1, parmIdMicroCiclo);
+			preparedStatement.setInt(2, parmIdMicroCiclo);
+			preparedStatement.setInt(3, parmIdMicroCiclo);
+			preparedStatement.setInt(4, parmIdUtilizador);
+			preparedStatement.setString(5, Identidade.PERFIL_ADMIN);
+			try (ResultSet rs = preparedStatement.executeQuery()) {
+				while (rs.next()) {
+					List<String> nomes = ajustes.computeIfAbsent(rs.getInt(1), k -> new ArrayList<>());
+					if (!nomes.contains(rs.getString(2))) {
+						nomes.add(rs.getString(2));
+					}
+				}
+			}
+		}
+		return ajustes;
 	}
 
 	/** Q54: o jogo dura 90 min; o conflito conta desde a concentracao (ou hora - 60). */
@@ -1200,8 +1245,8 @@ public class MicroCicloHelper {
 					semana.getCoresEquipas().add(item);
 				}
 			}
-			// CA7: a quem nao e ADMIN, um rascunho e "sem plano"
-			if (mc != null && RASCUNHO.equals(mc.getEstado()) && !parmIdentidade.isAdmin()) {
+			// CA7: a quem nao e ADMIN nem TREINADOR, um rascunho e "sem plano" (treinador-ve-rascunho, D1)
+			if (mc != null && RASCUNHO.equals(mc.getEstado()) && !parmIdentidade.isAdmin() && !parmIdentidade.isTreinador()) {
 				mc = null;
 			}
 			// o STAFF so ve o micro ciclo publicado, como o atleta
@@ -1280,6 +1325,12 @@ public class MicroCicloHelper {
 				semana.getTreinos().removeIf(t -> !equipas.contains(t.getIdEquipa()) || CANCELADO.equals(t.getEstado()));
 				semana.getJogos().removeIf(j -> !equipas.contains(j.getIdEquipa()));
 				semana.getForaDoPlano().removeIf(f -> !equipas.contains(f.get("idEquipa")));
+				semana.getEquipasSemTreinador().clear();
+			}
+			// treinador-ve-rascunho (R2): so as suas equipas, sem eventos; os avisos usam a semana toda
+			if (mc != null && RASCUNHO.equals(mc.getEstado()) && parmIdentidade.isTreinador()) {
+				Set<Integer> equipas = equipasDoUtilizador(conn, parmIdentidade.getIdUtilizador());
+				semana.getTreinos().removeIf(t -> t.getIdGrupo() > 0 || !equipas.contains(t.getIdEquipa()));
 				semana.getEquipasSemTreinador().clear();
 			}
 			// Q9: sem VER_JOGOS, a semana vem sem jogos
@@ -3284,7 +3335,9 @@ public class MicroCicloHelper {
 		int utilizador = parmIdentidade.getIdUtilizador();
 		emTransacao("ajustaConvocatoria", conn -> {
 			Treino t = carregaTreino(conn, parmIdTreino, tenant);
-			if (!parmIdentidade.isAdmin() && (RASCUNHO.equals(t.estadoBD) || RASCUNHO.equals(t.mcEstado))) {
+			// treinador-ve-rascunho (T9): a equipa do treinador e exigida logo abaixo (podeAgirNaEquipa)
+			if (!parmIdentidade.isAdmin() && !parmIdentidade.isTreinador()
+					&& (RASCUNHO.equals(t.estadoBD) || RASCUNHO.equals(t.mcEstado))) {
 				throw new AcessoNegadoException();
 			}
 			if (t.ligado()) {
@@ -3534,6 +3587,46 @@ public class MicroCicloHelper {
 		return getDetalhe(parmIdentidade, parmIdTreino);
 	}
 
+	/** treinador-ve-rascunho (T1, T3): fisicos do treino pelo treinador da equipa; o principal fica como esta gravado. */
+	public TreinoDetalheData gravaFisicos(Identidade parmIdentidade, int parmIdTreino, PedidoFisicosTreinoData parmPedido) {
+		if (parmPedido == null || parmPedido.getFisicos() == null) {
+			throw new PedidoInvalidoException("Indique os treinos físicos.");
+		}
+		if (parmPedido.getVersao() == null) {
+			throw new PedidoInvalidoException("Versão em falta.");
+		}
+		int tenant = parmIdentidade.getTenantId();
+		emTransacao("gravaFisicos", conn -> {
+			Treino t = carregaTreino(conn, parmIdTreino, tenant); // 403 de outro tenant
+			if (t.ligado()) {
+				throw new ConflitoException(msgFisicoLigado(conn, t, tenant));
+			}
+			if (t.evento()) {
+				throw new ConflitoException("Um evento não tem treino físico.");
+			}
+			if (!"ESCALAO".equals(t.d.getTipo())) {
+				throw new PedidoInvalidoException("Só um treino de escalão de uma equipa pode ter treino físico.");
+			}
+			if (!podeAgirNaEquipa(parmIdentidade, t.d.getIdEquipa(),
+					equipasDoUtilizador(conn, parmIdentidade.getIdUtilizador()))) {
+				throw new AcessoNegadoException();
+			}
+			if (!faseFisicos(t)) {
+				throw new ConflitoException(
+						"Só pode alterar o treino físico enquanto o treino está em rascunho ou à espera de aprovação.");
+			}
+			TreinoData vp = copiaPrincipal(t.d);
+			vp.setVersao(parmPedido.getVersao());
+			vp.setFisicos(parmPedido.getFisicos());
+			validaFisicos(vp);
+			// alteraTreino valida versao, cancelado/realizado, sessao comecada, planeamento e hora dos fisicos (T4)
+			alteraTreino(conn, parmIdentidade, t, vp, null);
+			sincronizaTreino(conn, tenant, t.d.getId(), null); // Indisponibilidades (Z3)
+			return true;
+		});
+		return getDetalhe(parmIdentidade, parmIdTreino);
+	}
+
 	/**
 	 * v7 (X2): apaga as exclusoes dos fisicos do principal (todas, ou so as do jogador). shortcut: quem sai da
 	 * convocatoria por inatividade ou por sair do plantel (sem gravacao) mantem a exclusao; limpar na leitura se for preciso.
@@ -3692,13 +3785,30 @@ public class MicroCicloHelper {
 		return mapa;
 	}
 
+	/** treinador-ve-rascunho (T3, P2): fisicos so em Rascunho, ou Em aprovacao com o treino Pendente. */
+	private static boolean faseFisicos(Treino t) {
+		return RASCUNHO.equals(t.mcEstado) || (EM_APROVACAO.equals(t.mcEstado) && PENDENTE.equals(t.estadoBD));
+	}
+
+	/** treinador-ve-rascunho (T13): a mesma regra de gravaFisicos, sem a versao. */
+	private static boolean podeAlterarFisicos(Identidade parmIdentidade, Treino t, Set<Integer> parmEquipas,
+			Integer parmEpocaAtiva) {
+		return !t.evento() && !t.ligado() && "ESCALAO".equals(t.d.getTipo())
+				&& podeAgirNaEquipa(parmIdentidade, t.d.getIdEquipa(), parmEquipas) && !CANCELADO.equals(t.estadoBD)
+				&& !t.realizado() && !inicioPassou(t.d.getData(), t.inicioSessao()) && !semanaTerminou(t.dataInicio)
+				&& parmEpocaAtiva != null && parmEpocaAtiva == t.idEpoca && faseFisicos(t);
+	}
+
 	// ==================== 11. detalhe ====================
 
 	public TreinoDetalheData getDetalhe(Identidade parmIdentidade, int parmIdTreino) {
 		int tenant = parmIdentidade.getTenantId();
 		return leitura("getDetalhe", conn -> {
 			Treino t = carregaTreino(conn, parmIdTreino, tenant);
-			if (!parmIdentidade.isAdmin() && (RASCUNHO.equals(t.estadoBD) || RASCUNHO.equals(t.mcEstado))) {
+			Set<Integer> equipas = equipasDoUtilizador(conn, parmIdentidade.getIdUtilizador());
+			// treinador-ve-rascunho (T8): em Rascunho, o ADMIN ou o TREINADOR da equipa (sem eventos)
+			if (!parmIdentidade.isAdmin() && (RASCUNHO.equals(t.estadoBD) || RASCUNHO.equals(t.mcEstado))
+					&& !(parmIdentidade.isTreinador() && !t.evento() && equipas.contains(t.d.getIdEquipa()))) {
 				throw new AcessoNegadoException();
 			}
 			if (parmIdentidade.isStaff() && (!PUBLICADO.equals(t.mcEstado) || CANCELADO.equals(t.estadoBD))) {
@@ -3709,7 +3819,6 @@ public class MicroCicloHelper {
 					t = s;
 				}
 			}
-			Set<Integer> equipas = equipasDoUtilizador(conn, parmIdentidade.getIdUtilizador());
 			TreinoDetalheData detalhe = new TreinoDetalheData();
 			detalhe.setTreino(t.d);
 			if (t.ligado()) {
@@ -3852,6 +3961,7 @@ public class MicroCicloHelper {
 					&& permissaoHelper.tem(parmIdentidade, PermissaoHelper.GERIR_PRESENCAS));
 			detalhe.setPodeEditar(parmIdentidade.isAdmin() && !fechado && !passou && !CANCELADO.equals(t.mcEstado)
 					&& !semanaTerminou(t.dataInicio));
+			detalhe.setPodeAlterarFisicos(podeAlterarFisicos(parmIdentidade, t, equipas, epocaAtiva(conn, tenant)));
 			// v7 (R192): os excluidos de cada fisico (so convocados efetivos) e se ainda se podem mudar
 			if (t.d.getFisicos() != null && !t.d.getFisicos().isEmpty()) {
 				List<Integer> idsFisicos = new ArrayList<>();
@@ -5587,17 +5697,18 @@ public class MicroCicloHelper {
 				}
 			}
 
-			// 2. treinos da semana (R209): Aprovado/Realizado e Pendente; Rascunho so ao ADMIN; sem eventos
+			// 2. treinos da semana (R209): Aprovado/Realizado, Pendente e Rascunho (ADMIN e TREINADOR, treinador-ve-rascunho
+			// R19); sem eventos
 			MicroCicloData mc = microCicloDaSemana(conn, tenant, segunda);
-			if (mc != null && (CANCELADO.equals(mc.getEstado()) || (RASCUNHO.equals(mc.getEstado()) && !admin))) {
+			if (mc != null && CANCELADO.equals(mc.getEstado())) {
 				mc = null;
 			}
 			semana.setSemPlano(mc == null);
 			List<Treino> treinos = new ArrayList<>();
 			if (mc != null && !atletas.isEmpty()) {
 				try (PreparedStatement psTreinos = conn.prepareStatement(SQL_TREINO + "and t.id_micro_ciclo = ? "
-						+ "and t.id_grupo is null and t.estado in ('APROVADO', 'PENDENTE'" + (admin ? ", 'RASCUNHO'" : "")
-						+ ") order by t.`data`, t.hora_inicio, t.id")) {
+						+ "and t.id_grupo is null and t.estado in ('APROVADO', 'PENDENTE', 'RASCUNHO') "
+						+ "order by t.`data`, t.hora_inicio, t.id")) {
 					psTreinos.setInt(1, tenant);
 					psTreinos.setInt(2, mc.getId());
 					try (ResultSet rs = psTreinos.executeQuery()) {

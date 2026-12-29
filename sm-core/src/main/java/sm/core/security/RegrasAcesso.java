@@ -392,6 +392,8 @@ public final class RegrasAcesso {
         staff("/getTreino/{tenantId}/{idTreino}").tenant("tenantId").recurso(TipoRecurso.TREINO, "idTreino").paraStaff();
         staff("/mudarEstadoTreino/{tenantId}/{idTreino}").tenant("tenantId").recurso(TipoRecurso.TREINO, "idTreino");
         staff("/ajustarConvocatoria/{tenantId}/{idTreino}").tenant("tenantId").recurso(TipoRecurso.TREINO, "idTreino");
+        // treinador-ve-rascunho (T1): sem paraStaff (o STAFF e recusado aqui); perfil e equipa no helper
+        staff("/gravarFisicosTreino/{tenantId}/{idTreino}").tenant("tenantId").recurso(TipoRecurso.TREINO, "idTreino");
         // v5 (o controller/helper aplicam sempre o perfil e as equipas)
         staff("/aprovarLote/{tenantId}/{idMicroCiclo}").tenant("tenantId")
                 .recurso(TipoRecurso.MICRO_CICLO, "idMicroCiclo");

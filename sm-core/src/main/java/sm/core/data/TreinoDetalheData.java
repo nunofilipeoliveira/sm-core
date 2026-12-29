@@ -122,4 +122,15 @@ public class TreinoDetalheData {
 	public void setQualidadeDecisao(String qualidadeDecisao) {
 		this.qualidadeDecisao = qualidadeDecisao;
 	}
+
+	/** treinador-ve-rascunho (T13): o servidor aceitaria gravarFisicosTreino (sem contar a versao). */
+	private boolean podeAlterarFisicos;
+
+	public boolean isPodeAlterarFisicos() {
+		return podeAlterarFisicos;
+	}
+
+	public void setPodeAlterarFisicos(boolean podeAlterarFisicos) {
+		this.podeAlterarFisicos = podeAlterarFisicos;
+	}
 }

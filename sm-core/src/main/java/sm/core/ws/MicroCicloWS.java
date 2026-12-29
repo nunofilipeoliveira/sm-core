@@ -20,6 +20,7 @@ import sm.core.data.PedidoAusenciaData;
 import sm.core.data.PedidoConvocatoriaData;
 import sm.core.data.PedidoCopiaTreinoData;
 import sm.core.data.PedidoEstadoTreinoData;
+import sm.core.data.PedidoFisicosTreinoData;
 import sm.core.data.PedidoIndisponibilidadeData;
 import sm.core.data.PedidoMicroCicloData;
 import sm.core.data.PresencaData;
@@ -196,6 +197,17 @@ public class MicroCicloWS {
 		log.info("MicroCicloWS | ajustarConvocatoria | idTreino:{}", idTreino);
 		return json(microCicloHelper.ajustaConvocatoria(identidade, numero(idTreino, "Treino"), parmPedido),
 				"ajustarConvocatoria");
+	}
+
+	/** treinador-ve-rascunho (T1): fisicos do treino; ADMIN e TREINADOR da equipa (UTILIZADOR: 403 no helper). */
+	@PutMapping("/gravarFisicosTreino/{tenantId}/{idTreino}")
+	@ResponseBody
+	public String gravarFisicosTreino(@PathVariable String tenantId, @PathVariable String idTreino,
+			@RequestBody(required = false) PedidoFisicosTreinoData parmPedido, HttpServletRequest request) {
+		Identidade identidade = semAtleta(exige(request, tenantId));
+		log.info("MicroCicloWS | gravarFisicosTreino | idTreino:{}", idTreino);
+		return json(microCicloHelper.gravaFisicos(identidade, numero(idTreino, "Treino"), parmPedido),
+				"gravarFisicosTreino");
 	}
 
 	// ==================== v4 ====================
