@@ -7,6 +7,16 @@ public class HistoricoLoginData {
 	private String tenant_name;
 	// PALAVRA_PASSE ou PASSKEY (logins.metodo, V27)
 	private String metodo;
+	// Nome da pessoa (utilizadores.nome); null se a conta ja nao existir
+	private String nomeUtilizador;
+
+	public String getNomeUtilizador() {
+		return nomeUtilizador;
+	}
+
+	public void setNomeUtilizador(String nomeUtilizador) {
+		this.nomeUtilizador = nomeUtilizador;
+	}
 
 	public String getMetodo() {
 		return metodo;

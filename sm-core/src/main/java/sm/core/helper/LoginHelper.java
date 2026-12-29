@@ -1729,7 +1729,8 @@ public class LoginHelper {
 		ArrayList<HistoricoLoginData> listaHistorico = new ArrayList<HistoricoLoginData>();
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn
-					.prepareStatement("select id_utilizador, data, user, tenant_name, metodo from logins order by data desc LIMIT 500");
+					.prepareStatement("select l.id_utilizador, l.data, l.user, l.tenant_name, l.metodo, u.nome nome_utilizador"
+							+ " from logins l left join utilizadores u on u.id = l.id_utilizador order by l.data desc LIMIT 500");
 
 			ResultSet rs = preparedStatement.executeQuery();
 
@@ -1741,6 +1742,7 @@ public class LoginHelper {
 
 				hosHistoricoLoginData = new HistoricoLoginData(rs.getString("user"), rs.getTimestamp("data"), rs.getString("tenant_name"));
 				hosHistoricoLoginData.setMetodo(rs.getString("metodo"));
+				hosHistoricoLoginData.setNomeUtilizador(rs.getString("nome_utilizador"));
 				listaHistorico.add(hosHistoricoLoginData);
 			}
 
