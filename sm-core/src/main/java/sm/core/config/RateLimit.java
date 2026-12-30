@@ -53,6 +53,7 @@ public class RateLimit {
     private Rule upload = Rule.of("upload", 30, 0.5, 3, "/sm/uploadfoto", "/sm/uploadLogo");
     private Rule probe = Rule.of("probe", 30, 1, 5, "/sm/sonda");
     private Rule actuator = Rule.of("actuator", 30, 2, 5, "/actuator");
+    private Rule webhook = Rule.of("webhook", 120, 20, 10, "/sm/wahaWebhook");
 
     /** Todas as regras exceto a global (resolucao por caminho). */
     public List<Rule> specificRules() {
@@ -63,6 +64,7 @@ public class RateLimit {
         rules.add(upload);
         rules.add(probe);
         rules.add(actuator);
+        rules.add(webhook);
         rules.removeIf(rule -> rule == null);
         return rules;
     }
@@ -193,5 +195,13 @@ public class RateLimit {
 
     public void setActuator(Rule actuator) {
         this.actuator = actuator;
+    }
+
+    public Rule getWebhook() {
+        return webhook;
+    }
+
+    public void setWebhook(Rule webhook) {
+        this.webhook = webhook;
     }
 }

@@ -468,6 +468,15 @@ public final class RegrasAcesso {
         admin("/setWhatsappContactosMembro/{tenantId}/{idDestinatario}/{idJogador}").tenant("tenantId").superUtilizador();
         admin("/removeWhatsappContactosMembro/{tenantId}/{idDestinatario}/{idJogador}").tenant("tenantId").superUtilizador();
 
+        // WahaWS (o controller exige sempre ADMIN, o tenant do token e super-utilizador); /sm/wahaWebhook e publica
+        admin("/getWahaEstado/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/addWahaSessao/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/getWahaEmparelhamento/{tenantId}/{idSessao}").tenant("tenantId").superUtilizador();
+        admin("/pedirWahaCodigo/{tenantId}/{idSessao}").tenant("tenantId").superUtilizador();
+        admin("/acaoWahaSessao/{tenantId}/{idSessao}/{acao}").tenant("tenantId").superUtilizador();
+        admin("/enviarWahaTeste/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/getWahaTestes/{tenantId}").tenant("tenantId").superUtilizador();
+
         // NotificacaoWS (so as do proprio utilizador; v5: tambem o ATLETA, so as de convocatoria)
         staffEAtleta("/getNotificacoesNaoLidas/{tenantId}").tenant("tenantId").paraStaff();
         staffEAtleta("/getNotificacoes/{tenantId}").tenant("tenantId").paraStaff();

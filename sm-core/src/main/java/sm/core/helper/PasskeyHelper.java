@@ -68,6 +68,13 @@ public class PasskeyHelper {
 	private static final Logger log = LoggerFactory.getLogger(PasskeyHelper.class);
 
 	public static final String MSG_INDISPONIVEL = "Entrada com impressão digital indisponível.";
+	/** Motivo da recusa da biblioteca (ex.: origem incorreta), numa linha e curto. Nao contem chaves nem desafios. */
+	static String motivo(Throwable e) {
+		String m = e.getMessage() == null ? "" : e.getMessage().replaceAll("\\s+", " ").trim();
+		return m.length() > 200 ? m.substring(0, 200) + "..." : m;
+	}
+
+	public static final String MSG_ATIVAR_EXPIROU = "O pedido expirou. Carregue de novo em Ativar e confirme com a impressão digital logo a seguir.";
 	public static final String MSG_ATIVAR_FALHOU = "Não foi possível ativar. Pode continuar a entrar com a palavra-passe.";
 	public static final String MSG_LIMITE = "Já tem 10 aparelhos ativados. Remova um em 'Os meus aparelhos'.";
 	public static final String MSG_JA_ATIVADO = "Este aparelho já está ativado.";
@@ -361,7 +368,7 @@ public class PasskeyHelper {
 				|| pendente.idUtilizador() == null || pendente.idUtilizador() != idUtilizador
 				|| parmPedido.getCredencial() == null) {
 			log.info("PasskeyHelper | concluiRegisto | tenant={} conta={} recusado: desafio", tenant, idUtilizador);
-			throw new PedidoInvalidoException(MSG_ATIVAR_FALHOU);
+			throw new PedidoInvalidoException(MSG_ATIVAR_EXPIROU);
 		}
 
 		RegistrationResult resultado;
@@ -371,8 +378,8 @@ public class PasskeyHelper {
 					.response(PublicKeyCredential.parseRegistrationResponseJson(parmPedido.getCredencial().toString()))
 					.build());
 		} catch (Exception e) {
-			log.info("PasskeyHelper | concluiRegisto | tenant={} conta={} recusado: verificacao ({})", tenant,
-					idUtilizador, e.getClass().getSimpleName());
+			log.info("PasskeyHelper | concluiRegisto | tenant={} conta={} recusado: verificacao ({}: {})", tenant,
+					idUtilizador, e.getClass().getSimpleName(), motivo(e));
 			throw new PedidoInvalidoException(MSG_ATIVAR_FALHOU);
 		}
 
@@ -499,8 +506,8 @@ public class PasskeyHelper {
 			resultado = relyingParty(null)
 					.finishAssertion(FinishAssertionOptions.builder().request(pedido).response(resposta).build());
 		} catch (Exception e) {
-			log.info("PasskeyHelper | verificaEntrada | tenant={} conta={} recusada: verificacao ({})", parmTenant,
-					idUtilizador, e.getClass().getSimpleName());
+			log.info("PasskeyHelper | verificaEntrada | tenant={} conta={} recusada: verificacao ({}: {})", parmTenant,
+					idUtilizador, e.getClass().getSimpleName(), motivo(e));
 			return null;
 		}
 		if (!resultado.isSuccess() || !Integer.valueOf(idUtilizador).equals(idDoUserHandle(resultado.getUserHandle()))) {

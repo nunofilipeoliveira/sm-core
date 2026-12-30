@@ -50,7 +50,9 @@ public class Auth {
             "/sm/entradaPasskeyDesafio",
             "/sm/entradaPasskeyVerificar",
             "/actuator",
-            "/ws-tournament"));
+            "/ws-tournament",
+            // webhook da WAHA, autenticado por HMAC em WahaWS
+            "/sm/wahaWebhook"));
 
     /** Cabecalhos onde o token pode ser enviado (por ordem de tentativa). */
     private List<String> tokenHeaders = new ArrayList<>(List.of(
