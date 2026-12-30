@@ -85,11 +85,13 @@ jobs:
           MAIL_PWD: ${{ secrets.MAIL_PWD }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          WAHA_API_KEY: ${{secrets.WAHA_API_KEY}}
+          SM_CORE_WAHA_WEBHOOKSECRET: ${{secrets.SM_CORE_WAHA_WEBHOOKSECRET}}
         with:
           host: 178.105.141.106
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
-          envs: DB_PASSWORD,DB_URL,MAIL_PWD,WHATSAPP_TOKEN,WHATSAPP_PHONE_NUMBER_ID
+          envs: DB_PASSWORD,DB_URL,MAIL_PWD,WHATSAPP_TOKEN,WHATSAPP_PHONE_NUMBER_ID,WAHA_API_KEY,SM_CORE_WAHA_WEBHOOKSECRET
           script: |
             cd /SM
             docker compose pull smcorews
