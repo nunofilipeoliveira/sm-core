@@ -35,6 +35,9 @@ public class JogoHelper {
 	@Autowired
 	private NotificacaoHelper notificacaoHelper;
 
+	@Autowired
+	private WahaNotificacaoHelper wahaNotificacaoHelper;
+
 	public JogoHelper(DBUtils dbUtils) {
 		this.dbUtils = dbUtils;
 	}
@@ -514,16 +517,21 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 	/**
 	 * Avisa (CONVOCATORIA_JOGO) as contas de atleta dos jogadores que passaram a estar convocados, so em jogos de hoje
 	 * em diante. Na transacao de quem chama; um erro aqui fica no log e nao impede gravar a convocatoria.
+	 *
+	 * @return o evento WAHA dos novos convocados (a agendar depois do commit), ou null
 	 */
-	private void notificaNovosConvocados(Connection conn, int parmIdJogo, java.util.Set<Integer> parmAntes) {
+	private WahaNotificacaoHelper.Evento notificaNovosConvocados(Connection conn, int parmIdJogo,
+			java.util.Set<Integer> parmAntes) {
 		try {
 			java.util.Set<Integer> novos = convocadosJogo(conn, parmIdJogo);
 			novos.removeAll(parmAntes);
 			if (novos.isEmpty()) {
-				return;
+				return null;
 			}
 			String texto;
 			int tenant;
+			Map<String, String> comuns;
+			String descricao;
 			try (PreparedStatement ps = conn.prepareStatement("select j.`data`, j.hora, j.tipo_local, c.nome as nome_adv, "
 					+ "coalesce(nullif(ee.nome, ''), es.nome) as nome_equipa, e.tenant_id from jogo j "
 					+ "inner join escalao_epoca ee on ee.id = j.equipa_id left join escalao es on es.id = ee.id_escalao "
@@ -532,7 +540,7 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 				ps.setInt(1, parmIdJogo);
 				try (ResultSet rs = ps.executeQuery()) {
 					if (!rs.next()) {
-						return; // jogo passado (ou inexistente): sem aviso
+						return null; // jogo passado (ou inexistente): sem aviso
 					}
 					java.time.LocalDate data = rs.getDate("data").toLocalDate();
 					String hora = rs.getString("hora");
@@ -544,14 +552,27 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 							+ (hora != null && !hora.isBlank() ? " às " + (hora.length() > 5 ? hora.substring(0, 5) : hora) : "")
 							+ (adv != null && !adv.isBlank() ? ", contra " + adv : "") + local;
 					tenant = rs.getInt("tenant_id");
+					int ymd = data.getYear() * 10000 + data.getMonthValue() * 100 + data.getDayOfMonth();
+					comuns = WahaNotificacaoHelper.valores("equipa", rs.getString("nome_equipa"), "data",
+							MicroCicloHelper.dia(ymd), "hora", hora == null || hora.isBlank() ? ""
+									: hora.length() > 5 ? hora.substring(0, 5) : hora,
+							"adversario", adv, "local", local.isEmpty() ? "" : local.substring(2, local.length() - 1));
+					descricao = "Jogo " + MicroCicloHelper.ddmm(ymd)
+							+ (rs.getString("nome_equipa") == null ? "" : " " + rs.getString("nome_equipa"));
 				}
 			}
 			Map<Integer, java.util.List<Integer>> contas = MicroCicloHelper.contasAtleta(conn, tenant, novos);
 			java.util.List<Integer> destinatarios = new ArrayList<>();
 			contas.values().forEach(destinatarios::addAll);
 			notificacaoHelper.cria(conn, destinatarios, FuncionalidadeHelper.MICRO_CICLO, "CONVOCATORIA_JOGO", null, null, texto);
+			// WAHA (B7): todos os novos convocados (tambem sem conta); a lista decide quem recebe
+			Map<Integer, Map<String, String>> porAtleta = new java.util.LinkedHashMap<>();
+			novos.forEach(j -> porAtleta.put(j, Map.of()));
+			return new WahaNotificacaoHelper.Evento(tenant, "CONVOCATORIA_JOGO", parmIdJogo, descricao, null, comuns,
+					porAtleta, null, Map.of(), Map.of());
 		} catch (SQLException | RuntimeException e) {
 			log.warn("JogoHelper | notificaNovosConvocados | jogo:{} | {}", parmIdJogo, e.getMessage());
+			return null;
 		}
 	}
 
@@ -609,8 +630,11 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
             pedido.put(jogador.getId_jogador(), jogador.getEstado());
         }
         indisponibilidadeHelper.sincronizaJogo(conn, convocatoriaData.getId(), pedido);
-        notificaNovosConvocados(conn, convocatoriaData.getId(), convocadosAntes);
+        WahaNotificacaoHelper.Evento eventoWaha = notificaNovosConvocados(conn, convocatoriaData.getId(), convocadosAntes);
         conn.commit();
+        if (eventoWaha != null) {
+            wahaNotificacaoHelper.agenda(eventoWaha); // D16: so depois do commit
+        }
 
         // Atualizar estado do jogo para INICIADO
         updateEstadoJogo(convocatoriaData.getId(), "INICIADO");

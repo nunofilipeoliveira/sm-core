@@ -74,6 +74,9 @@ public class IndisponibilidadeHelper {
 	@Autowired
 	private FuncionalidadeHelper funcionalidadeHelper;
 
+	@Autowired
+	private WahaNotificacaoHelper wahaNotificacaoHelper;
+
 	/** Q3: estado da presenca pre-preenchida (hoje sempre "Ausente (Avisou)", tambem na Lesao). */
 	static String estadoPresenca(String parmCategoria) {
 		return "Ausente (Avisou)";
@@ -704,10 +707,6 @@ public class IndisponibilidadeHelper {
 				}
 			}
 		}
-		if (porDestinatario.isEmpty()) {
-			return true;
-		}
-
 		Set<Integer> treinosAtivos = new HashSet<>();
 		try (PreparedStatement ps = conn.prepareStatement("select id_treino from treino_ausencia "
 				+ "where id_indisponibilidade = ? and estado = 'ATIVA'")) {
@@ -736,6 +735,33 @@ public class IndisponibilidadeHelper {
 			}
 		}
 		boolean cancelar = "INDISPONIBILIDADE_CANCELADA".equals(parmTipo);
+		String intervalo = MicroCicloHelper.ddmm(parmInicio) + " a " + MicroCicloHelper.ddmm(parmFim);
+		// WAHA (B6): treinadores como no sino; ADMIN do clube com todas as equipas do evento, mesmo sem treinador
+		try { // o WhatsApp nunca desfaz a indisponibilidade (R10)
+			Map<Integer, String> nomesEquipas = nomesEquipas(conn, tenant, equipas);
+			Map<Integer, Map<String, String>> porTreinador = new LinkedHashMap<>();
+			for (Map.Entry<Integer, Set<Integer>> d : porDestinatario.entrySet()) {
+				int[] c = contagem(parmEfeitos, d.getValue(), treinosAtivos, jogosAutomaticos);
+				porTreinador.put(d.getKey(), valoresWaha(cancelar, nomesEquipas, d.getValue(), c, true));
+			}
+			Map<String, String> todas = valoresWaha(cancelar, nomesEquipas, equipas,
+					contagem(parmEfeitos, equipas, treinosAtivos, jogosAutomaticos), false);
+			Map<Integer, Map<String, String>> porAdmin = new LinkedHashMap<>();
+			for (Integer u : notificacaoHelper.destinatariosAdmin(conn, tenant)) {
+				if (u != parmIdentidade.getIdUtilizador()) {
+					porAdmin.put(u, todas);
+				}
+			}
+			wahaNotificacaoHelper.registaStaff(tenant, parmTipo, parmIdIndisp, "Indisponibilidade " + intervalo,
+					parmIdentidade.getIdUtilizador(), WahaNotificacaoHelper.valores("atleta", nome, "periodo", intervalo),
+					porTreinador, porAdmin);
+		} catch (SQLException | RuntimeException e) {
+			log.warn("IndisponibilidadeHelper | notifica | tenant:{} tipo:{} WhatsApp nao agendado: {}", tenant, parmTipo,
+					e.getClass().getSimpleName());
+		}
+		if (porDestinatario.isEmpty()) {
+			return true;
+		}
 		int hoje = MicroCicloHelper.hoje();
 		List<int[]> convocado = cancelar ? new ArrayList<>()
 				: convocadoEm(conn, tenant, parmIdJogador, Math.max(hoje, parmInicio), parmFim);
@@ -763,32 +789,13 @@ public class IndisponibilidadeHelper {
 			}
 		}
 
-		String intervalo = MicroCicloHelper.ddmm(parmInicio) + " a " + MicroCicloHelper.ddmm(parmFim);
 		for (Map.Entry<Integer, Set<Integer>> d : porDestinatario.entrySet()) {
 			Set<Integer> minhas = d.getValue();
-			int n = 0;
-			Integer primeiroTreino = null;
-			Integer primeiroAfetado = null;
-			for (int[] t : parmEfeitos.treinos) { // ja ordenados por data e hora
-				if (!minhas.contains(t[2])) {
-					continue;
-				}
-				if (primeiroAfetado == null) {
-					primeiroAfetado = t[0];
-				}
-				if (treinosAtivos.contains(t[0])) {
-					n++;
-					if (primeiroTreino == null) {
-						primeiroTreino = t[0];
-					}
-				}
-			}
-			int m = 0;
-			for (int[] j : parmEfeitos.jogos) {
-				if (minhas.contains(j[2]) && jogosAutomaticos.contains(j[0])) {
-					m++;
-				}
-			}
+			int[] c = contagem(parmEfeitos, minhas, treinosAtivos, jogosAutomaticos);
+			int n = c[0];
+			int m = c[1];
+			Integer primeiroTreino = c[2] < 0 ? null : c[2];
+			Integer primeiroAfetado = c[3] < 0 ? null : c[3];
 			String contagens = ": " + n + (n == 1 ? " treino" : " treinos") + " e " + m + (m == 1 ? " jogo" : " jogos")
 					+ " das tuas equipas";
 			String texto;
@@ -806,6 +813,80 @@ public class IndisponibilidadeHelper {
 					primeiroTreino != null ? primeiroTreino : cancelar ? primeiroAfetado : null, parmIdJogador, texto);
 		}
 		return false;
+	}
+
+	/**
+	 * Contagens do sino nas equipas pedidas: {treinos com ausencia ativa, jogos automaticos, primeiro treino com
+	 * ausencia, primeiro treino afetado} (-1 = nenhum).
+	 */
+	private static int[] contagem(Efeitos parmEfeitos, Set<Integer> parmEquipas, Set<Integer> parmTreinosAtivos,
+			Set<Integer> parmJogosAutomaticos) {
+		int n = 0;
+		int primeiroTreino = -1;
+		int primeiroAfetado = -1;
+		for (int[] t : parmEfeitos.treinos) { // ja ordenados por data e hora
+			if (!parmEquipas.contains(t[2])) {
+				continue;
+			}
+			if (primeiroAfetado < 0) {
+				primeiroAfetado = t[0];
+			}
+			if (parmTreinosAtivos.contains(t[0])) {
+				n++;
+				if (primeiroTreino < 0) {
+					primeiroTreino = t[0];
+				}
+			}
+		}
+		int m = 0;
+		for (int[] j : parmEfeitos.jogos) {
+			if (parmEquipas.contains(j[2]) && parmJogosAutomaticos.contains(j[0])) {
+				m++;
+			}
+		}
+		return new int[] { n, m, primeiroTreino, primeiroAfetado };
+	}
+
+	/** WAHA (D33): {equipa} das equipas pedidas e, fora do cancelamento, {afetados}. Sem motivo nem categoria. */
+	private static Map<String, String> valoresWaha(boolean parmCancelar, Map<Integer, String> parmNomes,
+			Set<Integer> parmEquipas, int[] parmContagem, boolean parmDasTuas) {
+		List<String> nomes = new ArrayList<>();
+		for (Integer e : parmEquipas) {
+			String n = parmNomes.get(e);
+			if (n != null && !nomes.contains(n)) {
+				nomes.add(n);
+			}
+		}
+		Map<String, String> v = WahaNotificacaoHelper.valores("equipa", String.join(", ", nomes));
+		if (!parmCancelar) {
+			v.put("afetados", WahaFormato.afetados(parmContagem[0], parmContagem[1], parmDasTuas));
+		}
+		return v;
+	}
+
+	/** Nomes das equipas do tenant (pela epoca). */
+	private static Map<Integer, String> nomesEquipas(Connection conn, int parmTenant, Collection<Integer> parmIds)
+			throws SQLException {
+		Map<Integer, String> nomes = new HashMap<>();
+		if (parmIds.isEmpty()) {
+			return nomes;
+		}
+		try (PreparedStatement ps = conn.prepareStatement("select ee.id, coalesce(nullif(ee.nome, ''), es.nome) as nome "
+				+ "from escalao_epoca ee inner join epoca ep on ep.id = ee.id_epoca left join escalao es on es.id = "
+				+ "ee.id_escalao where ep.tenant_id = ? and ee.id in (" + String.join(",", Collections.nCopies(
+						parmIds.size(), "?")) + ")")) {
+			int i = 1;
+			ps.setInt(i++, parmTenant);
+			for (Integer id : parmIds) {
+				ps.setInt(i++, id);
+			}
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					nomes.put(rs.getInt("id"), rs.getString("nome"));
+				}
+			}
+		}
+		return nomes;
 	}
 
 	/** O primeiro jogo ({id, data, equipa}) das equipas do destinatario, com o fim "rever a convocatória". */

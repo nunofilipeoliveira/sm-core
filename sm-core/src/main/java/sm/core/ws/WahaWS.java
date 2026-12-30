@@ -22,14 +22,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import sm.core.config.WahaProperties;
+import sm.core.data.PedidoWahaReenvioData;
 import sm.core.data.PedidoWahaSessaoData;
 import sm.core.data.PedidoWahaTesteData;
+import sm.core.data.PedidoWahaTipoData;
+import sm.core.data.WahaConfigData;
+import sm.core.data.WahaEnvioData;
+import sm.core.data.WahaNotificacoesData;
+import sm.core.data.WahaReenvioData;
+import sm.core.data.WahaTipoData;
 import sm.core.data.WahaEstadoData;
 import sm.core.data.WahaSessaoData;
 import sm.core.data.WahaTesteData;
 import sm.core.helper.AutorizacaoHelper;
 import sm.core.helper.WahaFormato;
 import sm.core.helper.WahaHelper;
+import sm.core.helper.WahaNotificacaoHelper;
 import sm.core.security.AcessoNegadoException;
 import sm.core.security.Identidade;
 import sm.core.security.PedidoInvalidoException;
@@ -50,6 +58,9 @@ public class WahaWS {
 
 	@Autowired
 	private WahaHelper wahaHelper;
+
+	@Autowired
+	private WahaNotificacaoHelper wahaNotificacaoHelper;
 
 	@Autowired
 	private WahaProperties props;
@@ -167,6 +178,71 @@ public class WahaWS {
 		log.info("WahaWS | getWahaTestes | tenant:{} utilizador:{}", identidade.getTenantId(),
 				identidade.getIdUtilizador());
 		return json(wahaHelper.listaTestes(identidade.getTenantId()), "getWahaTestes");
+	}
+
+	// ==================== notificacoes (whatsapp-waha-notificacoes T1-T5) ====================
+
+	@PutMapping("/getWahaNotificacoes/{tenantId}")
+	@ResponseBody
+	public String getWahaNotificacoes(@PathVariable String tenantId, HttpServletRequest request) {
+		Identidade identidade = exigeSuperUtilizador(request, tenantId);
+		WahaNotificacoesData resultado = wahaNotificacaoHelper.notificacoes(identidade.getTenantId());
+		log.info("WahaWS | getWahaNotificacoes | tenant:{} utilizador:{}", identidade.getTenantId(),
+				identidade.getIdUtilizador());
+		return json(resultado, "getWahaNotificacoes");
+	}
+
+	@PutMapping("/setWahaTipo/{tenantId}")
+	@ResponseBody
+	public String setWahaTipo(@PathVariable String tenantId, @RequestBody(required = false) PedidoWahaTipoData parmPedido,
+			HttpServletRequest request) {
+		Identidade identidade = exigeSuperUtilizador(request, tenantId);
+		if (parmPedido == null) {
+			throw new PedidoInvalidoException("Pedido sem dados.");
+		}
+		WahaTipoData resultado = wahaNotificacaoHelper.gravaTipo(identidade, parmPedido);
+		log.info("WahaWS | setWahaTipo | tenant:{} utilizador:{} tipo:{} canal:{} sessao:{} treinadores:{} admins:{} "
+				+ "tamanhoModelo:{}", identidade.getTenantId(), identidade.getIdUtilizador(), resultado.getTipo(),
+				resultado.getCanal(), resultado.getIdSessao(), resultado.getStaffTreinadores(), resultado.getStaffAdmins(),
+				WahaFormato.tamanho(resultado.getModelo()));
+		return json(resultado, "setWahaTipo");
+	}
+
+	@PutMapping("/setWahaConfig/{tenantId}")
+	@ResponseBody
+	public String setWahaConfig(@PathVariable String tenantId, @RequestBody(required = false) WahaConfigData parmPedido,
+			HttpServletRequest request) {
+		Identidade identidade = exigeSuperUtilizador(request, tenantId);
+		if (parmPedido == null) {
+			throw new PedidoInvalidoException("Pedido sem dados.");
+		}
+		WahaConfigData resultado = wahaNotificacaoHelper.gravaConfig(identidade, parmPedido);
+		log.info("WahaWS | setWahaConfig | tenant:{} utilizador:{} silencio:{} reenvio:{}", identidade.getTenantId(),
+				identidade.getIdUtilizador(), resultado.getSilencio(), resultado.getReenvioManual());
+		return json(resultado, "setWahaConfig");
+	}
+
+	@PutMapping("/getWahaEnvios/{tenantId}/{tipo}")
+	@ResponseBody
+	public String getWahaEnvios(@PathVariable String tenantId, @PathVariable String tipo, HttpServletRequest request) {
+		Identidade identidade = exigeSuperUtilizador(request, tenantId);
+		java.util.List<WahaEnvioData> resultado = wahaNotificacaoHelper.listaEnvios(identidade.getTenantId(), tipo);
+		log.info("WahaWS | getWahaEnvios | tenant:{} utilizador:{} tipo:{} linhas:{}", identidade.getTenantId(),
+				identidade.getIdUtilizador(), tipo, resultado.size());
+		return json(resultado, "getWahaEnvios");
+	}
+
+	@PutMapping("/reenviarWahaEnvios/{tenantId}")
+	@ResponseBody
+	public String reenviarWahaEnvios(@PathVariable String tenantId,
+			@RequestBody(required = false) PedidoWahaReenvioData parmPedido, HttpServletRequest request) {
+		Identidade identidade = exigeSuperUtilizador(request, tenantId);
+		if (parmPedido == null) {
+			throw new PedidoInvalidoException("Pedido sem dados.");
+		}
+		WahaReenvioData resultado = new WahaReenvioData();
+		resultado.setReenviados(wahaNotificacaoHelper.reenvia(identidade, parmPedido));
+		return json(resultado, "reenviarWahaEnvios");
 	}
 
 	/** WH (D7/D8): POST da WAHA; HMAC-SHA512 do corpo bruto antes de qualquer leitura. */

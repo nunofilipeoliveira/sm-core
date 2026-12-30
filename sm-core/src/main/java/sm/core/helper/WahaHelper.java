@@ -72,6 +72,9 @@ public class WahaHelper {
 	private static final String MSG_NUMERO = "Número inválido: use um telemóvel português de 9 dígitos começado por 9.";
 	private static final String MSG_SESSAO = "Sessão inválida.";
 
+	/** Tabelas com ACK por webhook (constantes: nunca vem do pedido). */
+	private static final String[] TABELAS_ACK = { "waha_teste", "waha_envio" };
+
 	private static final int LIMITE_HORA = 10;
 	private static final int MAX_TEXTO = 1000;
 
@@ -529,48 +532,10 @@ public class WahaHelper {
 		if (!WORKING.equals(estadoDe(leSessao(linha.nomeSessao)))) {
 			throw new ConflitoException("A sessão não está ligada.");
 		}
-		String estado = null;
-		String idMensagem = null;
-		String erro = null;
-		String chatId = numero + "@c.us";
-		// D12: verificacao em melhor esforco; se falhar envia na mesma
-		try {
-			Resposta existe = waha("GET", "/api/contacts/check-exists?phone=" + numero + "&session="
-					+ linha.nomeSessao, null, 5);
-			if (existe.ok() && existe.json() != null) {
-				if (existe.json().path("numberExists").isBoolean() && !existe.json().path("numberExists").asBoolean()) {
-					estado = WahaFormato.SEM_WHATSAPP;
-				} else if (texto(existe.json(), "chatId") != null) {
-					chatId = texto(existe.json(), "chatId");
-				}
-			}
-		} catch (ConflitoException e) {
-			// sem verificacao
-		}
-		if (estado == null) {
-			ObjectNode corpo = mapper.createObjectNode();
-			corpo.put("session", linha.nomeSessao);
-			corpo.put("chatId", chatId);
-			corpo.put("text", texto);
-			try {
-				Resposta enviada = waha("POST", "/api/sendText", corpo, 10);
-				if (enviada.ok()) {
-					idMensagem = idMensagem(enviada.json());
-					JsonNode ack = enviada.json() == null ? null : enviada.json().path("ack");
-					String inicial = ack != null && ack.isInt() ? WahaFormato.avanca(WahaFormato.A_ENVIAR, ack.asInt())
-							: null;
-					estado = inicial == null ? WahaFormato.A_ENVIAR : inicial;
-				} else {
-					estado = WahaFormato.FALHOU;
-					erro = mensagemErro(enviada);
-				}
-			} catch (ConflitoException e) {
-				estado = WahaFormato.FALHOU;
-				erro = MSG_SEM_RESPOSTA.equals(e.getMessage())
-						? MSG_SEM_RESPOSTA + " A mensagem pode ter sido enviada na mesma."
-						: e.getMessage();
-			}
-		}
+		Envio envio = envia(linha.nomeSessao, numero, texto);
+		String estado = envio.estado();
+		String idMensagem = envio.idMensagem();
+		String erro = envio.erro();
 		boolean enviado = WahaFormato.ENVIADO.equals(estado) || WahaFormato.ENTREGUE.equals(estado)
 				|| WahaFormato.LIDO.equals(estado);
 		try (Connection conn = dbUtils.getConnection()) {
@@ -598,6 +563,69 @@ public class WahaHelper {
 			return lista.isEmpty() ? null : lista.get(0);
 		} catch (SQLException e) {
 			throw erroBD("enviaTeste", e);
+		}
+	}
+
+	/** Resultado de um envio: estado (A_ENVIAR/ENVIADO/.../FALHOU/SEM_WHATSAPP), id curto e erro saneado. */
+	record Envio(String estado, String idMensagem, String erro) {
+	}
+
+	/**
+	 * check-exists (melhor esforco) + sendText, sincrono. Nunca lanca: sem configuracao ou sem resposta -> FALHOU com a
+	 * mensagem D22 (whatsapp-waha-notificacoes B2, extraido de enviaTeste).
+	 */
+	Envio envia(String parmNomeSessao, String parmNumero, String parmTexto) {
+		String estado = null;
+		String idMensagem = null;
+		String erro = null;
+		String chatId = parmNumero + "@c.us";
+		// D12: verificacao em melhor esforco; se falhar envia na mesma
+		try {
+			Resposta existe = waha("GET", "/api/contacts/check-exists?phone=" + parmNumero + "&session="
+					+ parmNomeSessao, null, 5);
+			if (existe.ok() && existe.json() != null) {
+				if (existe.json().path("numberExists").isBoolean() && !existe.json().path("numberExists").asBoolean()) {
+					estado = WahaFormato.SEM_WHATSAPP;
+				} else if (texto(existe.json(), "chatId") != null) {
+					chatId = texto(existe.json(), "chatId");
+				}
+			}
+		} catch (ConflitoException e) {
+			// sem verificacao
+		}
+		if (estado == null) {
+			ObjectNode corpo = mapper.createObjectNode();
+			corpo.put("session", parmNomeSessao);
+			corpo.put("chatId", chatId);
+			corpo.put("text", parmTexto);
+			try {
+				Resposta enviada = waha("POST", "/api/sendText", corpo, 10);
+				if (enviada.ok()) {
+					idMensagem = idMensagem(enviada.json());
+					JsonNode ack = enviada.json() == null ? null : enviada.json().path("ack");
+					String inicial = ack != null && ack.isInt() ? WahaFormato.avanca(WahaFormato.A_ENVIAR, ack.asInt())
+							: null;
+					estado = inicial == null ? WahaFormato.A_ENVIAR : inicial;
+				} else {
+					estado = WahaFormato.FALHOU;
+					erro = mensagemErro(enviada);
+				}
+			} catch (ConflitoException e) {
+				estado = WahaFormato.FALHOU;
+				erro = MSG_SEM_RESPOSTA.equals(e.getMessage())
+						? MSG_SEM_RESPOSTA + " A mensagem pode ter sido enviada na mesma."
+						: e.getMessage();
+			}
+		}
+		return new Envio(estado, idMensagem, erro);
+	}
+
+	/** Estado da sessao na WAHA (NAO_EXISTE se 404), ou null sem configuracao/resposta ou com erro. Nunca lanca. */
+	String estadoSessao(String parmNomeSessao) {
+		try {
+			return estadoDe(leSessao(parmNomeSessao));
+		} catch (ConflitoException e) {
+			return null;
 		}
 	}
 
@@ -717,34 +745,37 @@ public class WahaHelper {
 			if (idCurto == null) {
 				return;
 			}
-			Map<Integer, String> testes = new HashMap<>();
-			try (PreparedStatement ps = conn.prepareStatement(
-					"select id, estado from waha_teste where id_sessao = ? and id_mensagem = ?")) {
-				ps.setInt(1, idSessao);
-				ps.setString(2, idCurto);
-				try (ResultSet rs = ps.executeQuery()) {
-					while (rs.next()) {
-						testes.put(rs.getInt("id"), rs.getString("estado"));
+			// B2: o mesmo tratamento para os testes e para as notificacoes (nomes de tabela constantes)
+			for (String tabela : TABELAS_ACK) {
+				Map<Integer, String> linhas = new HashMap<>();
+				try (PreparedStatement ps = conn.prepareStatement(
+						"select id, estado from " + tabela + " where id_sessao = ? and id_mensagem = ?")) {
+					ps.setInt(1, idSessao);
+					ps.setString(2, idCurto);
+					try (ResultSet rs = ps.executeQuery()) {
+						while (rs.next()) {
+							linhas.put(rs.getInt("id"), rs.getString("estado"));
+						}
 					}
 				}
-			}
-			for (Map.Entry<Integer, String> teste : testes.entrySet()) {
-				String novo = WahaFormato.avanca(teste.getValue(), ack);
-				if (novo == null) {
-					continue;
-				}
-				// "and estado = ?": repeticoes e concorrencia nao mudam nada
-				try (PreparedStatement ps = conn.prepareStatement("update waha_teste set estado = ?, data_enviado = "
-						+ "coalesce(data_enviado, if(? >= 1, now(), null)), data_entregue = coalesce(data_entregue, "
-						+ "if(? = 2, now(), null)), data_lido = coalesce(data_lido, if(? >= 3, now(), null)) "
-						+ "where id = ? and estado = ?")) {
-					ps.setString(1, novo);
-					ps.setInt(2, ack);
-					ps.setInt(3, ack);
-					ps.setInt(4, ack);
-					ps.setInt(5, teste.getKey());
-					ps.setString(6, teste.getValue());
-					ps.executeUpdate();
+				for (Map.Entry<Integer, String> linha : linhas.entrySet()) {
+					String novo = WahaFormato.avanca(linha.getValue(), ack);
+					if (novo == null) {
+						continue;
+					}
+					// "and estado = ?": repeticoes e concorrencia nao mudam nada
+					try (PreparedStatement ps = conn.prepareStatement("update " + tabela + " set estado = ?, "
+							+ "data_enviado = coalesce(data_enviado, if(? >= 1, now(), null)), data_entregue = "
+							+ "coalesce(data_entregue, if(? = 2, now(), null)), data_lido = coalesce(data_lido, "
+							+ "if(? >= 3, now(), null)) where id = ? and estado = ?")) {
+						ps.setString(1, novo);
+						ps.setInt(2, ack);
+						ps.setInt(3, ack);
+						ps.setInt(4, ack);
+						ps.setInt(5, linha.getKey());
+						ps.setString(6, linha.getValue());
+						ps.executeUpdate();
+					}
 				}
 			}
 		}
@@ -813,7 +844,7 @@ public class WahaHelper {
 	}
 
 	/** {@code 351912345678} -> {@code 912345678}; outros numeros tal como estao. */
-	private static String nacional(String parmNumero) {
+	static String nacional(String parmNumero) {
 		return parmNumero != null && parmNumero.length() == 12 && parmNumero.startsWith("351")
 				? parmNumero.substring(3)
 				: parmNumero;

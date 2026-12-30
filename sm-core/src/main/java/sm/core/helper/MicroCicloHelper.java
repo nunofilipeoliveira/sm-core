@@ -137,6 +137,9 @@ public class MicroCicloHelper {
 	@Autowired
 	private WhatsappHelper whatsappHelper;
 
+	@Autowired
+	private WahaNotificacaoHelper wahaNotificacaoHelper;
+
 	public MicroCicloHelper(DBUtils dbUtils) {
 		this.dbUtils = dbUtils;
 	}
@@ -194,11 +197,14 @@ public class MicroCicloHelper {
 
 	<T> T emTransacao(String parmMetodo, Trabalho<T> parmTrabalho) {
 		Connection conn = null;
+		boolean ok = false;
+		wahaNotificacaoHelper.inicia(); // WAHA (D16): eventos so saem depois do commit
 		try {
 			conn = dbUtils.getConnection();
 			conn.setAutoCommit(false);
 			T resultado = parmTrabalho.executa(conn);
 			conn.commit();
+			ok = true;
 			return resultado;
 		} catch (SQLException e) {
 			rollback(conn);
@@ -216,12 +222,14 @@ public class MicroCicloHelper {
 				}
 				dbUtils.closeConnection(conn);
 			}
+			wahaNotificacaoHelper.termina(ok);
 		}
 	}
 
 	/** Indisponibilidades (Z11): o mesmo que emTransacao, mas acaba sempre em rollback (pre-visualizacao exata). */
 	<T> T emSimulacao(String parmMetodo, Trabalho<T> parmTrabalho) {
 		Connection conn = null;
+		wahaNotificacaoHelper.inicia(); // WAHA: a simulacao nunca envia
 		try {
 			conn = dbUtils.getConnection();
 			conn.setAutoCommit(false);
@@ -239,6 +247,7 @@ public class MicroCicloHelper {
 				}
 				dbUtils.closeConnection(conn);
 			}
+			wahaNotificacaoHelper.termina(false);
 		}
 	}
 
@@ -1793,13 +1802,29 @@ public class MicroCicloHelper {
 			}
 			historico(conn, parmIdMicroCiclo, null, utilizador, "Micro ciclo publicado (" + n + " treinos)");
 			// R251, Q136: uma por atleta com conta e com sessoes; os treinadores nao recebem nada
-			notificaAtletasDaSemana(conn, parmIdentidade, aprovadas, "MICRO_CICLO_PUBLICADO",
+			Map<Integer, List<Integer>> sessoesPorJogador = notificaAtletasDaSemana(conn, parmIdentidade, aprovadas,
+					"MICRO_CICLO_PUBLICADO",
 					k -> "Micro ciclo da semana de " + ddmm(mc.getDataInicio()) + " publicado: tens " + (k == 1 ? "1 treino" : k + " treinos") + ". Confirma se vais.");
+			// WAHA: atletas da lista pela regra da Meta; {treinos} so de quem tem sessoes
+			Map<Integer, Map<String, String>> porAtleta = new LinkedHashMap<>();
+			sessoesPorJogador.forEach((j, l) -> porAtleta.put(j,
+					WahaNotificacaoHelper.valores("treinos", l.size() == 1 ? "1 treino" : l.size() + " treinos")));
+			try { // o WhatsApp nunca desfaz a publicacao (R10)
+				wahaNotificacaoHelper.regista(new WahaNotificacaoHelper.Evento(tenant, "MICRO_CICLO_PUBLICADO",
+						parmIdMicroCiclo, "Micro ciclo " + ddmm(mc.getDataInicio()), utilizador,
+						WahaNotificacaoHelper.valores("semana", WahaFormato.semana(mc.getDataInicio())), porAtleta,
+						Set.copyOf(equipasComSessoes), Map.of(), Map.of()));
+			} catch (RuntimeException e) {
+				log.warn("MicroCicloHelper | publica | tenant:{} WAHA nao agendado: {}", tenant, e.getClass().getSimpleName());
+			}
 			return mc.getDataInicio();
 		});
 		log.info("MicroCicloHelper | publica | tenant:{} microCiclo:{}", tenant, parmIdMicroCiclo);
 		try {
-			whatsappHelper.notificaPublicacao(tenant, parmIdMicroCiclo, segunda, equipasComSessoes, utilizador);
+			// D6/D7: a Meta so com o canal META (WAHA ou NENHUM desligam-na)
+			if (WahaNotificacaoHelper.META.equals(wahaNotificacaoHelper.canal(tenant, "MICRO_CICLO_PUBLICADO"))) {
+				whatsappHelper.notificaPublicacao(tenant, parmIdMicroCiclo, segunda, equipasComSessoes, utilizador);
+			}
 		} catch (RuntimeException e) { // o WhatsApp nunca afeta a publicacao (R10)
 			log.warn("MicroCicloHelper | publica | tenant:{} microCiclo:{} WhatsApp nao agendado: {}", tenant,
 					parmIdMicroCiclo, e.getClass().getSimpleName());
@@ -1811,8 +1836,9 @@ public class MicroCicloHelper {
 	 * v9 (R251, R257): uma notificacao por conta ATLETA ativa dos convocados efetivos das sessoes, com o numero de
 	 * sessoes do jogador; id_treino = a primeira sessao dele (link e visibilidade). Consultas em lote (sem N+1).
 	 */
-	private void notificaAtletasDaSemana(Connection conn, Identidade parmIdentidade, List<Treino> parmSessoes,
-			String parmTipo, java.util.function.IntFunction<String> parmTexto) throws SQLException {
+	private Map<Integer, List<Integer>> notificaAtletasDaSemana(Connection conn, Identidade parmIdentidade,
+			List<Treino> parmSessoes, String parmTipo, java.util.function.IntFunction<String> parmTexto)
+			throws SQLException {
 		Map<Integer, Set<Integer>> convocados = convocadosEmLote(conn, parmSessoes, null);
 		Map<Integer, List<Integer>> sessoesPorJogador = new LinkedHashMap<>();
 		for (Treino t : parmSessoes) { // ja por data e hora
@@ -1828,6 +1854,7 @@ public class MicroCicloHelper {
 						parmTexto.apply(j.getValue().size()));
 			}
 		}
+		return sessoesPorJogador;
 	}
 
 	/**
@@ -2093,8 +2120,20 @@ public class MicroCicloHelper {
 						visiveis.add(t);
 					}
 				}
-				notificaAtletasDaSemana(conn, parmIdentidade, visiveis, "MICRO_CICLO_CANCELADO",
+				Map<Integer, List<Integer>> sessoesPorJogador = notificaAtletasDaSemana(conn, parmIdentidade, visiveis,
+						"MICRO_CICLO_CANCELADO",
 						k -> "O micro ciclo da semana de " + ddmm(mc.getDataInicio()) + " foi cancelado");
+				Map<Integer, Map<String, String>> porAtleta = new LinkedHashMap<>();
+				sessoesPorJogador.keySet().forEach(j -> porAtleta.put(j, Map.of()));
+				try { // o WhatsApp nunca desfaz o cancelamento (R10)
+					wahaNotificacaoHelper.regista(new WahaNotificacaoHelper.Evento(tenant, "MICRO_CICLO_CANCELADO",
+							parmIdMicroCiclo, "Micro ciclo " + ddmm(mc.getDataInicio()), parmIdentidade.getIdUtilizador(),
+							WahaNotificacaoHelper.valores("semana", WahaFormato.semana(mc.getDataInicio())), porAtleta,
+							null, Map.of(), Map.of()));
+				} catch (RuntimeException e) {
+					log.warn("MicroCicloHelper | cancela | tenant:{} WAHA nao agendado: {}", tenant,
+							e.getClass().getSimpleName());
+				}
 			} else {
 				// R257: em aprovacao, so os treinadores (agregada por destinatario)
 				Map<Integer, List<Integer>> treinosPorEquipa = new LinkedHashMap<>();
@@ -3112,11 +3151,34 @@ public class MicroCicloHelper {
 	/** Cria as notificacoes, sem o proprio autor do evento. */
 	private void notifica(Connection conn, Identidade parmIdentidade, List<Integer> parmDestinatarios, String parmTipo,
 			Integer parmIdTreino, Integer parmIdJogador, String parmTexto) throws SQLException {
-		// v3 (R68): sem duplicados, e sem o autor
+		notificacaoHelper.cria(conn, semAutor(parmIdentidade, parmDestinatarios), FuncionalidadeHelper.MICRO_CICLO, parmTipo, parmIdTreino,
+				parmIdJogador, parmTexto);
+	}
+
+	/** v3 (R68): sem duplicados, e sem o autor. */
+	private static List<Integer> semAutor(Identidade parmIdentidade, List<Integer> parmDestinatarios) {
 		List<Integer> destinatarios = new ArrayList<>(new java.util.LinkedHashSet<>(parmDestinatarios));
 		destinatarios.remove(Integer.valueOf(parmIdentidade.getIdUtilizador()));
-		notificacaoHelper.cria(conn, destinatarios, FuncionalidadeHelper.MICRO_CICLO, parmTipo, parmIdTreino,
-				parmIdJogador, parmTexto);
+		return destinatarios;
+	}
+
+	/** WAHA (B5-7): aviso a treinadores da equipa e ADMIN do clube, sem categoria nem motivo. */
+	private void avisaStaffWaha(Connection conn, Identidade parmIdentidade, Treino t, String parmTipo, String parmAtleta)
+			throws SQLException {
+		int tenant = parmIdentidade.getTenantId();
+		int autor = parmIdentidade.getIdUtilizador();
+		try { // o WhatsApp nunca desfaz a gravacao (R10)
+			wahaNotificacaoHelper.registaStaff(tenant, parmTipo, t.d.getId(), "Treino " + t.d.getNomeEquipa() + " "
+					+ dia(t.d.getData()) + " " + t.d.getHoraInicio(), autor,
+					WahaNotificacaoHelper.valores("atleta", parmAtleta, "equipa", t.d.getNomeEquipa(), "data",
+							dia(t.d.getData()), "hora", t.d.getHoraInicio()),
+					WahaNotificacaoHelper.contas(notificacaoHelper.destinatariosEquipa(conn, t.d.getIdEquipa(), tenant),
+							autor),
+					WahaNotificacaoHelper.contas(notificacaoHelper.destinatariosAdmin(conn, tenant), autor));
+		} catch (SQLException | RuntimeException e) {
+			log.warn("MicroCicloHelper | avisaStaffWaha | tenant:{} tipo:{} WhatsApp nao agendado: {}", tenant, parmTipo,
+					e.getClass().getSimpleName());
+		}
 	}
 
 	private static boolean diferenca(List<String> parmDiferencas, String parmCampo, String parmAntigo, String parmNovo) {
@@ -3673,10 +3735,16 @@ public class MicroCicloHelper {
 		}
 		Set<Integer> convocados = nomes(convocatoriaEfetiva(conn, t)).keySet();
 		String treinoTexto = "treino " + t.d.getNomeEquipa() + " de " + dia(t.d.getData());
+		// WAHA (B5-6): ao lado de cada notificaAtleta (tambem quem nao tem conta)
+		String descricaoWaha = "Treino " + t.d.getNomeEquipa() + " " + dia(t.d.getData()) + " " + t.d.getHoraInicio();
+		Map<String, String> comunsWaha = WahaNotificacaoHelper.valores("equipa", t.d.getNomeEquipa(), "data",
+				dia(t.d.getData()), "hora", t.d.getHoraInicio(), "local", t.d.getLocal());
 		if (parmMotivo == MotivoAviso.CANCELADO) {
 			for (Integer idJogador : convocados) {
 				notificaAtleta(conn, parmIdentidade, idJogador, t.d.getId(), "TREINO_CANCELADO",
 						"O " + treinoTexto + " às " + t.d.getHoraInicio() + " foi cancelado");
+				wahaNotificacaoHelper.regista(tenant, "TREINO_CANCELADO", t.d.getId(), descricaoWaha,
+						parmIdentidade.getIdUtilizador(), comunsWaha, idJogador, Map.of());
 			}
 			return avisados;
 		}
@@ -3706,9 +3774,13 @@ public class MicroCicloHelper {
 				String inicio = inicioDoAtleta(t.d.getHoraInicio(), meus);
 				String horas = (t.d.getHoraFim() != null ? inicio + "–" + t.d.getHoraFim() : "a partir das " + inicio)
 						+ (t.d.getLocal() != null ? " · " + t.d.getLocal() : "");
+				Map<String, String> horasWaha = WahaNotificacaoHelper.valores("horas",
+						t.d.getHoraFim() != null ? inicio + "–" + t.d.getHoraFim() : "a partir das " + inicio);
 				if (parmMotivo == MotivoAviso.APROVADO_NOVO) {
 					notificaAtleta(conn, parmIdentidade, idJogador, t.d.getId(), "TREINO_NOVO_ATLETA",
 							"Novo " + treinoTexto + " (" + horas + ")");
+					wahaNotificacaoHelper.regista(tenant, "TREINO_NOVO_ATLETA", t.d.getId(), descricaoWaha,
+							parmIdentidade.getIdUtilizador(), comunsWaha, idJogador, horasWaha);
 					continue;
 				}
 				Confirmacao c = confirmacoes.get(idJogador);
@@ -3729,6 +3801,8 @@ public class MicroCicloHelper {
 				} else if (parmMotivo == MotivoAviso.APROVADO_DE_NOVO) {
 					notificaAtleta(conn, parmIdentidade, idJogador, t.d.getId(), "TREINO_MUDOU",
 							"O " + treinoTexto + " foi alterado (" + horas + ")");
+					wahaNotificacaoHelper.regista(tenant, "TREINO_MUDOU", t.d.getId(), descricaoWaha,
+							parmIdentidade.getIdUtilizador(), comunsWaha, idJogador, horasWaha);
 				}
 			}
 		}
@@ -5375,6 +5449,7 @@ public class MicroCicloHelper {
 			historico(conn, t.d.getIdMicroCiclo(), t.d.getId(), parmIdentidade.getIdUtilizador(), historicoTexto);
 			notifica(conn, parmIdentidade, notificacaoHelper.destinatariosEquipa(conn, t.d.getIdEquipa(), tenant), tipo,
 					t.d.getId(), jid, texto);
+			avisaStaffWaha(conn, parmIdentidade, t, tipo, nome);
 			return segundaDe(t.d.getData());
 		});
 		log.info("MicroCicloHelper | ausencia | treino:{} jogador:{} acao:{}", parmIdTreino, jid, acao);
@@ -5438,6 +5513,7 @@ public class MicroCicloHelper {
 		notifica(conn, parmIdentidade, notificacaoHelper.destinatariosEquipa(conn, t.d.getIdEquipa(),
 				parmIdentidade.getTenantId()), "AUSENCIA_ANULADA", t.d.getId(), parmIdJogador, nome + " afinal vai ao treino "
 						+ t.d.getNomeEquipa() + " de " + dia(t.d.getData()) + " às " + t.d.getHoraInicio());
+		avisaStaffWaha(conn, parmIdentidade, t, "AUSENCIA_ANULADA", nome);
 	}
 
 	/**

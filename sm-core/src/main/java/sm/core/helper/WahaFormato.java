@@ -3,9 +3,16 @@ package sm.core.helper;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -14,7 +21,8 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Funcoes puras do WhatsApp pela WAHA (desenho whatsapp-waha B2): estado dos testes por ACK, id curto da mensagem,
- * numero ligado, HMAC do webhook e inicio do texto. So JDK; self-check no {@link #main}.
+ * numero ligado, HMAC do webhook e inicio do texto. Notificacoes (whatsapp-waha-notificacoes B1): catalogo dos 12
+ * tipos, modelos, silencio e duplicados. So JDK; self-check no {@link #main}.
  */
 public final class WahaFormato {
 
@@ -24,6 +32,94 @@ public final class WahaFormato {
 	public static final String LIDO = "LIDO";
 	public static final String FALHOU = "FALHOU";
 	public static final String SEM_WHATSAPP = "SEM_WHATSAPP";
+
+	// estados das notificacoes (waha_envio)
+	public static final String EM_FILA = "EM_FILA";
+	public static final String EM_ESPERA = "EM_ESPERA";
+	public static final String EM_ENVIO = "EM_ENVIO";
+	public static final String SEM_NUMERO = "SEM_NUMERO";
+	public static final String NUMERO_INVALIDO = "NUMERO_INVALIDO";
+	public static final String DUPLICADO = "DUPLICADO";
+	public static final String INATIVO = "INATIVO";
+	public static final String SEM_SESSAO = "SEM_SESSAO";
+	public static final String SESSAO_NAO_LIGADA = "SESSAO_NAO_LIGADA";
+	public static final String NAO_ENVIADA_REINICIO = "NAO_ENVIADA_REINICIO";
+	/** D14: estados que o reenvio manual aceita (com o texto guardado). */
+	public static final Set<String> REENVIAVEIS = Set.of(FALHOU, SESSAO_NAO_LIGADA, SEM_SESSAO, NAO_ENVIADA_REINICIO);
+
+	public static final String ATLETAS = "ATLETAS";
+	public static final String STAFF = "STAFF";
+	public static final int MAX_MODELO = 1000;
+	public static final int MAX_TEXTO_FINAL = 4096;
+
+	/** D1/D26: tipo de mensagem do catalogo fixo (§4.2). */
+	public record Tipo(String codigo, String rotulo, String publico, List<String> variaveis, String sugerido,
+			Map<String, String> exemplos) {
+	}
+
+	private static final Map<String, String> EXEMPLOS = Map.ofEntries(Map.entry("nome", "Ana Silva"),
+			Map.entry("atleta", "João Silva"), Map.entry("clube", "HC MAIA"),
+			Map.entry("link", "https://sm.com.pt/hcmaia"), Map.entry("semana", "28/12 a 03/01"),
+			Map.entry("treinos", "3 treinos"), Map.entry("equipa", "Sub-15"), Map.entry("data", "sáb 04/01"),
+			Map.entry("hora", "18:30"), Map.entry("horas", "18:30–20:00"), Map.entry("local", "Pavilhão"),
+			Map.entry("adversario", "CD Porto"), Map.entry("periodo", "04/01 a 10/01"),
+			Map.entry("afetados", "2 treinos e 1 jogo das tuas equipas"));
+
+	private static Tipo tipo(String parmCodigo, String parmRotulo, String parmPublico, String parmSugerido,
+			String... parmProprias) {
+		List<String> variaveis = new java.util.ArrayList<>(List.of("nome", "atleta", "clube", "link"));
+		variaveis.addAll(List.of(parmProprias));
+		Map<String, String> exemplos = new LinkedHashMap<>();
+		for (String v : variaveis) {
+			exemplos.put(v, EXEMPLOS.get(v));
+		}
+		if ("CONVOCATORIA_JOGO".equals(parmCodigo)) {
+			exemplos.put("local", "casa");
+		}
+		return new Tipo(parmCodigo, parmRotulo, parmPublico, List.copyOf(variaveis), parmSugerido, Map.copyOf(exemplos));
+	}
+
+	/** Os 12 tipos, pela ordem do ecra (§4.2). */
+	public static final List<Tipo> TIPOS = List.of(
+			tipo("MICRO_CICLO_PUBLICADO", "Micro ciclo publicado", ATLETAS,
+					"Olá {nome}! Foi publicado o micro ciclo da semana de {semana} ({clube}). Consulta os treinos e confirma se vais: {link}",
+					"semana", "treinos"),
+			tipo("MICRO_CICLO_CANCELADO", "Micro ciclo cancelado", ATLETAS,
+					"Olá {nome}! O micro ciclo da semana de {semana} ({clube}) foi cancelado. Mais informação em {link}",
+					"semana"),
+			tipo("CONVOCATORIA_JOGO", "Convocatória para jogo", ATLETAS,
+					"Olá {nome}!\n{atleta} foi convocado(a) para o jogo {equipa} de {data} {hora}.\nAdversário: {adversario}\nLocal: {local}\n{link}",
+					"equipa", "data", "hora", "adversario", "local"),
+			tipo("TREINO_CANCELADO", "Treino cancelado", ATLETAS,
+					"Olá {nome}! O treino {equipa} de {data} às {hora} foi cancelado. {link}", "equipa", "data", "hora"),
+			tipo("TREINO_NOVO_ATLETA", "Treino novo", ATLETAS,
+					"Olá {nome}! Novo treino {equipa}: {data}, {horas} {local}. Confirma se vais: {link}", "equipa", "data",
+					"horas", "local"),
+			tipo("TREINO_MUDOU", "Treino alterado", ATLETAS,
+					"Olá {nome}! O treino {equipa} de {data} foi alterado: {horas} {local}. {link}", "equipa", "data",
+					"horas", "local"),
+			tipo("AUSENCIA_INDICADA", "Atleta avisou que falta", STAFF,
+					"Olá {nome}! {atleta} avisou que não vai ao treino {equipa} de {data} às {hora}. Detalhes em {link}",
+					"equipa", "data", "hora"),
+			tipo("AUSENCIA_ANULADA", "Atleta afinal vai", STAFF,
+					"Olá {nome}! {atleta} afinal vai ao treino {equipa} de {data} às {hora}. {link}", "equipa", "data",
+					"hora"),
+			tipo("AUSENCIA_CONFIRMADA", "Falta confirmada após alteração", STAFF,
+					"Olá {nome}! {atleta} confirmou que não vai ao treino {equipa} de {data} às {hora}, depois da alteração. {link}",
+					"equipa", "data", "hora"),
+			tipo("INDISPONIBILIDADE_INDICADA", "Indisponibilidade indicada", STAFF,
+					"Olá {nome}! {atleta} ({equipa}) indicou indisponibilidade de {periodo}: {afetados}. Detalhes em {link}",
+					"equipa", "periodo", "afetados"),
+			tipo("INDISPONIBILIDADE_ALTERADA", "Indisponibilidade alterada", STAFF,
+					"Olá {nome}! {atleta} ({equipa}) alterou a indisponibilidade, agora de {periodo}: {afetados}. {link}",
+					"equipa", "periodo", "afetados"),
+			tipo("INDISPONIBILIDADE_CANCELADA", "Indisponibilidade cancelada", STAFF,
+					"Olá {nome}! {atleta} ({equipa}) cancelou a indisponibilidade de {periodo}. {link}", "equipa",
+					"periodo"));
+
+	private static final Pattern VARIAVEL = Pattern.compile("\\{([A-Za-z_]+)\\}");
+	private static final DateTimeFormatter DDMM = DateTimeFormatter.ofPattern("dd/MM");
+	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 
 	/** Ordem dos estados que avancam (indice = ordem). */
 	private static final List<String> ORDEM = List.of(A_ENVIAR, ENVIADO, ENTREGUE, LIDO);
@@ -132,6 +228,98 @@ public final class WahaFormato {
 		return parmTexto == null ? 0 : parmTexto.codePointCount(0, parmTexto.length());
 	}
 
+	// ==================== notificacoes (whatsapp-waha-notificacoes B1) ====================
+
+	/** Tipo do catalogo, ou null. */
+	public static Tipo tipo(String parmCodigo) {
+		for (Tipo t : TIPOS) {
+			if (t.codigo().equals(parmCodigo)) {
+				return t;
+			}
+		}
+		return null;
+	}
+
+	/** D26: tipos para treinadores e ADMIN. */
+	public static boolean staff(Tipo parmTipo) {
+		return STAFF.equals(parmTipo.publico());
+	}
+
+	/** D22: primeira variavel {@code {xxx}} que o tipo nao tem (ex.: {@code "{motivo}"}), ou null. */
+	public static String variavelInvalida(Tipo parmTipo, String parmModelo) {
+		if (parmModelo == null) {
+			return null;
+		}
+		Matcher m = VARIAVEL.matcher(parmModelo);
+		while (m.find()) {
+			if (!parmTipo.variaveis().contains(m.group(1))) {
+				return m.group();
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Texto final: cada {@code {xxx}} com valor no mapa e trocada pelo valor limpo (sem quebras de linha); as outras
+	 * chavetas ficam como texto. Cortado a 4096 code points.
+	 */
+	public static String aplica(String parmModelo, Map<String, String> parmValores) {
+		if (parmModelo == null) {
+			return "";
+		}
+		Matcher m = VARIAVEL.matcher(parmModelo);
+		StringBuilder sb = new StringBuilder();
+		while (m.find()) {
+			String nome = m.group(1);
+			m.appendReplacement(sb, Matcher.quoteReplacement(parmValores.containsKey(nome)
+					? WhatsappFormato.limpaParametro(parmValores.get(nome))
+					: m.group()));
+		}
+		m.appendTail(sb);
+		String texto = sb.toString();
+		if (tamanho(texto) > MAX_TEXTO_FINAL) {
+			texto = texto.substring(0, texto.offsetByCodePoints(0, MAX_TEXTO_FINAL));
+		}
+		return texto;
+	}
+
+	/** D13: agora no silencio [inicio, fim[; atravessa a meia-noite quando inicio > fim; inicio = fim: nunca. */
+	public static boolean emSilencio(LocalTime parmAgora, LocalTime parmInicio, LocalTime parmFim) {
+		if (parmInicio.equals(parmFim)) {
+			return false;
+		}
+		return parmInicio.isBefore(parmFim) ? !parmAgora.isBefore(parmInicio) && parmAgora.isBefore(parmFim)
+				: !parmAgora.isBefore(parmInicio) || parmAgora.isBefore(parmFim);
+	}
+
+	/** {@code yyyymmdd} da segunda-feira -> {@code "28/12 a 03/01"}. */
+	public static String semana(int parmSegunda) {
+		LocalDate inicio = LocalDate.parse(String.valueOf(parmSegunda), YMD);
+		return inicio.format(DDMM) + " a " + inicio.plusDays(6).format(DDMM);
+	}
+
+	/** D33: "1 treino e 0 jogos" (+ " das tuas equipas" para os treinadores), singular/plural como o sino. */
+	public static String afetados(int parmTreinos, int parmJogos, boolean parmDasTuas) {
+		return parmTreinos + (parmTreinos == 1 ? " treino" : " treinos") + " e " + parmJogos
+				+ (parmJogos == 1 ? " jogo" : " jogos") + (parmDasTuas ? " das tuas equipas" : "");
+	}
+
+	/**
+	 * D15, por evento: na mesma pessoa ({@code "J:"/"S:"/"U:" + id}) um numero repetido e sempre duplicado; entre
+	 * pessoas diferentes so com o mesmo texto final.
+	 */
+	public static final class Duplicados {
+		private final Set<String> porPessoa = new HashSet<>();
+		private final Set<String> porTexto = new HashSet<>();
+
+		/** true = envia; false = DUPLICADO. */
+		public boolean novo(String parmPessoa, String parmNumero, String parmTexto) {
+			boolean pessoaNova = porPessoa.add(parmPessoa + "|" + parmNumero);
+			boolean textoNovo = porTexto.add(parmNumero + "|" + parmTexto);
+			return pessoaNova && textoNovo;
+		}
+	}
+
 	/** Self-check, sem BD nem rede: {@code java -cp target/classes sm.core.helper.WahaFormato}. */
 	public static void main(String[] args) {
 		confirma(ENVIADO.equals(avanca(A_ENVIAR, 1)), "avanca 0->1");
@@ -177,6 +365,48 @@ public final class WahaFormato {
 		confirma("Ligue *** hoje".equals(inicioTexto("Ligue 912 345 678 hoje")), "inicioTexto numero com espacos");
 		confirma("Treino 12.30 dia 5".equals(inicioTexto("Treino 12.30 dia 5")), "inicioTexto horas intactas");
 		confirma(!inicioTexto("x".repeat(25) + " 912345678").contains("9123"), "inicioTexto numero no corte");
+		// notificacoes (B1)
+		confirma(TIPOS.size() == 12 && TIPOS.stream().map(Tipo::codigo).distinct().count() == 12, "12 tipos");
+		for (Tipo t : TIPOS) {
+			confirma(variavelInvalida(t, t.sugerido()) == null, "sugerido valido " + t.codigo());
+			confirma(t.exemplos().keySet().containsAll(t.variaveis()), "exemplos " + t.codigo());
+		}
+		Tipo cancelado = tipo("TREINO_CANCELADO");
+		confirma("{adversario}".equals(variavelInvalida(cancelado, "Olá {nome} {adversario}")), "CA4 adversario");
+		confirma(variavelInvalida(cancelado, "Olá {nome} { x } {} {1} {{equipa}}") == null, "chavetas soltas");
+		confirma("{motivo}".equals(variavelInvalida(tipo("AUSENCIA_INDICADA"), "{atleta} falta: {motivo}")),
+				"motivo recusado");
+		Tipo indCancelada = tipo("INDISPONIBILIDADE_CANCELADA");
+		confirma(variavelInvalida(indCancelada, "{periodo}") == null, "periodo aceite");
+		confirma("{afetados}".equals(variavelInvalida(indCancelada, "{periodo} {afetados}")), "afetados recusado");
+		confirma(tipo("FALTA") == null && tipo(null) == null, "tipo desconhecido");
+		confirma(staff(tipo("AUSENCIA_ANULADA")) && !staff(tipo("CONVOCATORIA_JOGO")), "staff");
+		Map<String, String> valores = new LinkedHashMap<>();
+		valores.put("nome", "Ana\nSilva");
+		valores.put("local", "");
+		confirma("Olá Ana Silva!  {x} {semana}".equals(aplica("Olá {nome}! {local} {x} {semana}", valores)), "aplica");
+		confirma(tamanho(aplica("x".repeat(1000) + "{nome}", Map.of("nome", "y".repeat(5000)))) == 4096,
+				"aplica corta");
+		confirma("$1 \\".equals(aplica("{nome}", Map.of("nome", "$1 \\"))), "aplica literal");
+		LocalTime h22 = LocalTime.of(22, 0);
+		LocalTime h8 = LocalTime.of(8, 0);
+		confirma(emSilencio(LocalTime.of(23, 0), h22, h8) && emSilencio(LocalTime.of(7, 59), h22, h8)
+				&& emSilencio(h22, h22, h8), "silencio noite");
+		confirma(!emSilencio(h8, h22, h8) && !emSilencio(LocalTime.of(12, 0), h22, h8), "fora do silencio");
+		confirma(emSilencio(LocalTime.of(13, 0), LocalTime.of(12, 0), LocalTime.of(14, 0))
+				&& !emSilencio(LocalTime.of(14, 0), LocalTime.of(12, 0), LocalTime.of(14, 0)), "silencio de dia");
+		confirma(!emSilencio(h8, h8, h8), "inicio = fim");
+		confirma("28/12 a 03/01".equals(semana(20261228)), "semana");
+		confirma("1 treino e 0 jogos das tuas equipas".equals(afetados(1, 0, true)), "afetados treinador");
+		confirma("3 treinos e 1 jogo".equals(afetados(3, 1, false)), "afetados admin");
+		Duplicados d = new Duplicados();
+		confirma(d.novo("J:1", "351912345678", "A"), "dup 1");
+		confirma(!d.novo("J:1", "351912345678", "B"), "dup mesma ficha");
+		confirma(!d.novo("J:2", "351912345678", "A"), "dup mesmo texto");
+		confirma(d.novo("J:3", "351912345678", "C"), "dup texto diferente");
+		Duplicados staff = new Duplicados();
+		confirma(staff.novo("U:10", "351911111111", "Olá X") && !staff.novo("U:11", "351911111111", "Olá X"),
+				"dois treinadores mesmo numero e texto");
 		System.out.println("WahaFormato self-check OK");
 	}
 

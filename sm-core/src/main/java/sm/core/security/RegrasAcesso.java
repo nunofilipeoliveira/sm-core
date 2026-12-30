@@ -476,6 +476,11 @@ public final class RegrasAcesso {
         admin("/acaoWahaSessao/{tenantId}/{idSessao}/{acao}").tenant("tenantId").superUtilizador();
         admin("/enviarWahaTeste/{tenantId}").tenant("tenantId").superUtilizador();
         admin("/getWahaTestes/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/getWahaNotificacoes/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/setWahaTipo/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/setWahaConfig/{tenantId}").tenant("tenantId").superUtilizador();
+        admin("/getWahaEnvios/{tenantId}/{tipo}").tenant("tenantId").superUtilizador();
+        admin("/reenviarWahaEnvios/{tenantId}").tenant("tenantId").superUtilizador();
 
         // NotificacaoWS (so as do proprio utilizador; v5: tambem o ATLETA, so as de convocatoria)
         staffEAtleta("/getNotificacoesNaoLidas/{tenantId}").tenant("tenantId").paraStaff();

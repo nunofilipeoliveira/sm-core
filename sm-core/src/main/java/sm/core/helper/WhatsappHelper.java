@@ -177,7 +177,7 @@ public class WhatsappHelper {
 
 	// ==================== configuracao ====================
 
-	private String nameTenant(int parmTenant) {
+	String nameTenant(int parmTenant) {
 		Map<String, Map<String, String>> tenants = tenantProperties.getTenant_id();
 		Map<String, String> tenant = tenants == null ? null : tenants.get(String.valueOf(parmTenant));
 		String name = tenant == null ? null : tenant.get("name");
@@ -185,7 +185,7 @@ public class WhatsappHelper {
 	}
 
 	/** {{3}}: whatsapp.clube.<n>; vazio -> name do tenant em maiusculas (Q3). */
-	private String clube(int parmTenant) {
+	String clube(int parmTenant) {
 		String clube = props.getClube() == null ? null : props.getClube().get(String.valueOf(parmTenant));
 		if (clube != null && !clube.trim().isEmpty()) {
 			return clube.trim();
@@ -1152,6 +1152,84 @@ public class WhatsappHelper {
 		}
 	}
 
+	/** Candidatos da publicacao: entradas diretas sempre; Equipa so com sessoes (membros com os seus contactos). */
+	private static List<Candidato> candidatosPublicacao(List<Entrada> parmEntradas, Dados parmDados,
+			Set<Integer> parmEquipasComSessoes) {
+		List<Candidato> candidatos = new ArrayList<>();
+		for (Entrada e : parmEntradas) {
+			if (!EQUIPA.equals(e.tipo())) {
+				candidatos.add(new Candidato(new Ref(e.tipo(), e.idReferencia()), e.tipo(), e.idReferencia(),
+						e.contactos()));
+			} else if (parmEquipasComSessoes.contains(e.idReferencia())) {
+				for (Ref ref : parmDados.membros.getOrDefault(e.idReferencia(), List.of())) {
+					candidatos.add(new Candidato(ref, EQUIPA, e.idReferencia(), contactosMembro(e, ref)));
+				}
+			}
+		}
+		return candidatos;
+	}
+
+	// ==================== destinos para a WAHA (whatsapp-waha-notificacoes B3) ====================
+	// Mover para a WAHA antes de remover o codigo da Meta (P5). Nao le whatsapp_config nem as credenciais.
+
+	/** Um contacto a avaliar: nome = {nome} (pai/mae ou atleta), atleta = nome da ficha, numero como esta na ficha. */
+	public record Destino(String tipoPessoa, int idPessoa, String tipoEntrada, int idEntrada, String contacto,
+			String nome, String atleta, String numeroGuardado, boolean inativo) {
+	}
+
+	/**
+	 * Destinos pela regra da Meta (D17). Com parmEquipasPublicacao: a publicacao (entradas diretas, incluindo staff, e
+	 * Equipa com sessoes). Sem: so os jogadores de parmAtletas cobertos pela lista (entrada Jogador ou membro ativo de
+	 * qualquer Equipa), com a uniao dos contactos; staff nunca. Uma linha inativa por ficha; (ficha, contacto) uma vez.
+	 */
+	public List<Destino> destinos(Connection conn, int parmTenant, Set<Integer> parmEquipasPublicacao,
+			Set<Integer> parmAtletas) throws SQLException {
+		List<Entrada> entradas = carregaEntradas(conn, parmTenant);
+		Dados dados = carregaDadosEntradas(conn, parmTenant, entradas);
+		List<Candidato> candidatos;
+		if (parmEquipasPublicacao != null) {
+			candidatos = candidatosPublicacao(entradas, dados, parmEquipasPublicacao);
+		} else {
+			candidatos = new ArrayList<>();
+			for (Entrada e : entradas) {
+				if (JOGADOR.equals(e.tipo()) && parmAtletas.contains(e.idReferencia())) {
+					candidatos.add(new Candidato(new Ref(JOGADOR, e.idReferencia()), JOGADOR, e.idReferencia(),
+							e.contactos()));
+				} else if (EQUIPA.equals(e.tipo())) {
+					for (Ref ref : dados.membros.getOrDefault(e.idReferencia(), List.of())) {
+						if (JOGADOR.equals(ref.tipo()) && parmAtletas.contains(ref.id())) {
+							candidatos.add(new Candidato(ref, EQUIPA, e.idReferencia(), contactosMembro(e, ref)));
+						}
+					}
+				}
+			}
+		}
+		List<Destino> destinos = new ArrayList<>();
+		Set<String> vistas = new HashSet<>();
+		Set<Ref> inativas = new HashSet<>();
+		for (Candidato c : candidatos) {
+			Ficha ficha = dados.ficha(c.pessoa().tipo(), c.pessoa().id());
+			if (ficha == null || c.contactos().isEmpty()) {
+				continue;
+			}
+			if (!ficha.ativo()) {
+				if (inativas.add(c.pessoa())) {
+					String contacto = c.contactos().iterator().next();
+					destinos.add(new Destino(c.pessoa().tipo(), c.pessoa().id(), c.tipoEntrada(), c.idEntrada(),
+							contacto, nomeContacto(ficha, contacto), ficha.nome(), numero(ficha, contacto), true));
+				}
+				continue;
+			}
+			for (String contacto : c.contactos()) {
+				if (vistas.add(c.pessoa().tipo() + ":" + c.pessoa().id() + ":" + contacto)) {
+					destinos.add(new Destino(c.pessoa().tipo(), c.pessoa().id(), c.tipoEntrada(), c.idEntrada(),
+							contacto, nomeContacto(ficha, contacto), ficha.nome(), numero(ficha, contacto), false));
+				}
+			}
+		}
+		return destinos;
+	}
+
 	private void processaPublicacao(int parmTenant, int parmIdMicroCiclo, int parmDataInicio,
 			Set<Integer> parmEquipasComSessoes, int parmIdUtilizador) {
 		try {
@@ -1169,17 +1247,7 @@ public class WhatsappHelper {
 				}
 				List<Entrada> entradas = carregaEntradas(conn, parmTenant);
 				dados = carregaDadosEntradas(conn, parmTenant, entradas);
-				for (Entrada e : entradas) {
-					if (!EQUIPA.equals(e.tipo())) {
-						candidatos.add(new Candidato(new Ref(e.tipo(), e.idReferencia()), e.tipo(), e.idReferencia(),
-								e.contactos()));
-					} else if (parmEquipasComSessoes.contains(e.idReferencia())) {
-						for (Ref ref : dados.membros.getOrDefault(e.idReferencia(), List.of())) {
-							candidatos.add(new Candidato(ref, EQUIPA, e.idReferencia(),
-									contactosMembro(e, ref)));
-						}
-					}
-				}
+				candidatos.addAll(candidatosPublicacao(entradas, dados, parmEquipasComSessoes));
 			}
 			boolean configurado = servidorConfigurado(parmTenant);
 			String semana = WhatsappFormato.semana(parmDataInicio);
