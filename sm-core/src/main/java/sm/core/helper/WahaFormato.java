@@ -79,43 +79,59 @@ public final class WahaFormato {
 		return new Tipo(parmCodigo, parmRotulo, parmPublico, List.copyOf(variaveis), parmSugerido, Map.copyOf(exemplos));
 	}
 
-	/** Os 12 tipos, pela ordem do ecra (§4.2). */
+	/** Assinatura e link no fim: o WhatsApp mostra por baixo o cartao com o logo SM e o do clube (Open Graph). */
+	private static final String ASSINATURA = "\n\n_{clube} · SM Sports Management_\n{link}";
+
+	/** Os 12 tipos, pela ordem do ecra (§4.2). Modelos sugeridos com a formatacao do WhatsApp (*negrito*, _italico_). */
 	public static final List<Tipo> TIPOS = List.of(
 			tipo("MICRO_CICLO_PUBLICADO", "Micro ciclo publicado", ATLETAS,
-					"Olá {nome}! Foi publicado o micro ciclo da semana de {semana} ({clube}). Consulta os treinos e confirma se vais: {link}",
+					"📅 *Micro ciclo publicado*\n\nOlá {nome}! Já está disponível o plano da semana de *{semana}* ({treinos}).\n\n👉 Consulta os treinos e confirma a tua presença."
+							+ ASSINATURA,
 					"semana", "treinos"),
 			tipo("MICRO_CICLO_CANCELADO", "Micro ciclo cancelado", ATLETAS,
-					"Olá {nome}! O micro ciclo da semana de {semana} ({clube}) foi cancelado. Mais informação em {link}",
+					"⚠️ *Micro ciclo cancelado*\n\nOlá {nome}! O plano da semana de *{semana}* foi cancelado.\n\nFica atento(a) a novas indicações."
+							+ ASSINATURA,
 					"semana"),
 			tipo("CONVOCATORIA_JOGO", "Convocatória para jogo", ATLETAS,
-					"Olá {nome}!\n{atleta} foi convocado(a) para o jogo {equipa} de {data} {hora}.\nAdversário: {adversario}\nLocal: {local}\n{link}",
+					"🏆 *Convocatória*\n\nOlá {nome}! *{atleta}* foi convocado(a) para o jogo da equipa {equipa}.\n\n🆚 {adversario}\n📅 {data} · 🕒 {hora}\n📍 {local}"
+							+ ASSINATURA,
 					"equipa", "data", "hora", "adversario", "local"),
 			tipo("TREINO_CANCELADO", "Treino cancelado", ATLETAS,
-					"Olá {nome}! O treino {equipa} de {data} às {hora} foi cancelado. {link}", "equipa", "data", "hora"),
+					"❌ *Treino cancelado*\n\nOlá {nome}! O treino {equipa} de *{data}* às *{hora}* foi cancelado."
+							+ ASSINATURA,
+					"equipa", "data", "hora"),
 			tipo("TREINO_NOVO_ATLETA", "Treino novo", ATLETAS,
-					"Olá {nome}! Novo treino {equipa}: {data}, {horas} {local}. Confirma se vais: {link}", "equipa", "data",
-					"horas", "local"),
+					"🆕 *Novo treino*\n\nOlá {nome}! Foi marcado um treino {equipa}:\n\n📅 {data}\n🕒 {horas}\n📍 {local}\n\n👉 Confirma a tua presença."
+							+ ASSINATURA,
+					"equipa", "data", "horas", "local"),
 			tipo("TREINO_MUDOU", "Treino alterado", ATLETAS,
-					"Olá {nome}! O treino {equipa} de {data} foi alterado: {horas} {local}. {link}", "equipa", "data",
-					"horas", "local"),
+					"🔄 *Treino alterado*\n\nOlá {nome}! O treino {equipa} de *{data}* mudou:\n\n🕒 {horas}\n📍 {local}"
+							+ ASSINATURA,
+					"equipa", "data", "horas", "local"),
 			tipo("AUSENCIA_INDICADA", "Atleta avisou que falta", STAFF,
-					"Olá {nome}! {atleta} avisou que não vai ao treino {equipa} de {data} às {hora}. Detalhes em {link}",
+					"🙋 *Ausência indicada*\n\nOlá {nome}! *{atleta}* avisou que não vai ao treino {equipa}.\n\n📅 {data} · 🕒 {hora}"
+							+ ASSINATURA,
 					"equipa", "data", "hora"),
 			tipo("AUSENCIA_ANULADA", "Atleta afinal vai", STAFF,
-					"Olá {nome}! {atleta} afinal vai ao treino {equipa} de {data} às {hora}. {link}", "equipa", "data",
-					"hora"),
+					"✅ *Afinal vai ao treino*\n\nOlá {nome}! *{atleta}* afinal vai ao treino {equipa}.\n\n📅 {data} · 🕒 {hora}"
+							+ ASSINATURA,
+					"equipa", "data", "hora"),
 			tipo("AUSENCIA_CONFIRMADA", "Falta confirmada após alteração", STAFF,
-					"Olá {nome}! {atleta} confirmou que não vai ao treino {equipa} de {data} às {hora}, depois da alteração. {link}",
+					"📌 *Falta confirmada*\n\nOlá {nome}! Depois da alteração do treino {equipa}, *{atleta}* confirmou que não vai.\n\n📅 {data} · 🕒 {hora}"
+							+ ASSINATURA,
 					"equipa", "data", "hora"),
 			tipo("INDISPONIBILIDADE_INDICADA", "Indisponibilidade indicada", STAFF,
-					"Olá {nome}! {atleta} ({equipa}) indicou indisponibilidade de {periodo}: {afetados}. Detalhes em {link}",
+					"🚫 *Indisponibilidade*\n\nOlá {nome}! *{atleta}* ({equipa}) está indisponível de *{periodo}*.\n\nAfeta: {afetados}."
+							+ ASSINATURA,
 					"equipa", "periodo", "afetados"),
 			tipo("INDISPONIBILIDADE_ALTERADA", "Indisponibilidade alterada", STAFF,
-					"Olá {nome}! {atleta} ({equipa}) alterou a indisponibilidade, agora de {periodo}: {afetados}. {link}",
+					"🔄 *Indisponibilidade alterada*\n\nOlá {nome}! *{atleta}* ({equipa}) está agora indisponível de *{periodo}*.\n\nAfeta: {afetados}."
+							+ ASSINATURA,
 					"equipa", "periodo", "afetados"),
 			tipo("INDISPONIBILIDADE_CANCELADA", "Indisponibilidade cancelada", STAFF,
-					"Olá {nome}! {atleta} ({equipa}) cancelou a indisponibilidade de {periodo}. {link}", "equipa",
-					"periodo"));
+					"✅ *Indisponibilidade cancelada*\n\nOlá {nome}! *{atleta}* ({equipa}) já não está indisponível de *{periodo}*."
+							+ ASSINATURA,
+					"equipa", "periodo"));
 
 	private static final Pattern VARIAVEL = Pattern.compile("\\{([A-Za-z_]+)\\}");
 	private static final DateTimeFormatter DDMM = DateTimeFormatter.ofPattern("dd/MM");

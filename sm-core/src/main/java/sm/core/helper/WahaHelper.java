@@ -598,6 +598,9 @@ public class WahaHelper {
 			corpo.put("session", parmNomeSessao);
 			corpo.put("chatId", chatId);
 			corpo.put("text", parmTexto);
+			// cartao do {link} com a imagem grande (Open Graph do clube: logo SM + logo do clube)
+			corpo.put("linkPreview", true);
+			corpo.put("linkPreviewHighQuality", true);
 			try {
 				Resposta enviada = waha("POST", "/api/sendText", corpo, 10);
 				if (enviada.ok()) {
