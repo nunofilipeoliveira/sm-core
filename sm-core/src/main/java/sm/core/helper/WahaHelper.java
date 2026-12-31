@@ -598,11 +598,14 @@ public class WahaHelper {
 			corpo.put("session", parmNomeSessao);
 			corpo.put("chatId", chatId);
 			corpo.put("text", parmTexto);
-			// cartao do {link} com a imagem grande (Open Graph do clube: logo SM + logo do clube)
-			corpo.put("linkPreview", true);
 			corpo.put("linkPreviewHighQuality", true);
 			try {
-				Resposta enviada = waha("POST", "/api/sendText", corpo, 10);
+				// cartao do link com o logo SM e o do clube: pronto (GOWS/NOWEB) ou gerado pela WAHA (WEBJS)
+				Resposta enviada = enviaComCartao(corpo, parmTexto);
+				if (enviada == null) {
+					corpo.put("linkPreview", true);
+					enviada = waha("POST", "/api/sendText", corpo, 10);
+				}
 				if (enviada.ok()) {
 					idMensagem = idMensagem(enviada.json());
 					JsonNode ack = enviada.json() == null ? null : enviada.json().path("ack");
@@ -621,6 +624,35 @@ public class WahaHelper {
 			}
 		}
 		return new Envio(estado, idMensagem, erro);
+	}
+
+	private static final Pattern LINK_CLUBE = Pattern.compile("https://sm\\.com\\.pt/([a-z0-9]+)/?");
+	/** Ate quando nao se tenta o cartao pronto (o motor nao o suporta, ex.: WEBJS); volta a tentar ao fim de 1 h. */
+	private volatile long semCartaoAte;
+
+	/**
+	 * Envia pelo /api/send/link-custom-preview com a imagem do clube (og-&lt;clube&gt;.png publicada com o frontend).
+	 * Devolve null quando nao se aplica ou o motor o recusa: quem chama envia pelo sendText. Sem resposta lanca
+	 * (a mensagem pode ter saido: nao se repete).
+	 */
+	private Resposta enviaComCartao(ObjectNode parmCorpo, String parmTexto) {
+		Matcher link = LINK_CLUBE.matcher(parmTexto == null ? "" : parmTexto);
+		if (!link.find() || System.currentTimeMillis() < semCartaoAte) {
+			return null;
+		}
+		ObjectNode corpo = parmCorpo.deepCopy();
+		ObjectNode preview = corpo.putObject("preview");
+		preview.put("url", link.group());
+		preview.put("title", "SM Sports Management");
+		preview.put("description", "sm.com.pt/" + link.group(1));
+		preview.putObject("image").put("url", "https://sm.com.pt/" + link.group(1) + "/og-" + link.group(1) + ".png");
+		Resposta r = waha("POST", "/api/send/link-custom-preview", corpo, 15);
+		if (r.ok()) {
+			return r;
+		}
+		semCartaoAte = System.currentTimeMillis() + 3_600_000L;
+		log.info("WahaHelper | enviaComCartao | cartao pronto recusado (HTTP {}): envio por sendText durante 1 h", r.status());
+		return null;
 	}
 
 	/** Estado da sessao na WAHA (NAO_EXISTE se 404), ou null sem configuracao/resposta ou com erro. Nunca lanca. */
