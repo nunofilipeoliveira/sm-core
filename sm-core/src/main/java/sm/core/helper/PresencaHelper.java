@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +25,8 @@ import sm.core.utils.TenantProperties;
 
 @Component
 public class PresencaHelper {
+
+	private static final Logger log = LoggerFactory.getLogger(PresencaHelper.class);
 
 	@Autowired
 	private EmailService emailService;
@@ -154,6 +158,73 @@ public class PresencaHelper {
 		}
 
 		return null;
+	}
+
+	/**
+	 * presencas-outros-escaloes (B1): presencas de outras equipas da mesma epoca, so com os atletas do plantel da
+	 * equipa indicada. Nas equipas que nao sao do utilizador o motivo (jogador e fisico) vai vazio; sem staff,
+	 * autor nem classificacao. parmIdUtilizador null = ADMIN (todas as equipas sao "suas").
+	 */
+	public ArrayList<PresencaData> loadPresencasOutrosEscaloes(int parmDataInicio, int parmDataFim, int parmIdEquipa,
+			int parmTenantId, Integer parmIdUtilizador) {
+		ArrayList<PresencaData> presencas = new ArrayList<>();
+		Set<Integer> naoProprias = new HashSet<>();
+		int admin = parmIdUtilizador == null ? 1 : 0;
+		try (Connection conn = dbUtils.getConnection()) {
+			PreparedStatement ps = conn.prepareStatement("select p.id, p.data, p.hora, p.id_equipa, ee.nome as nomeequipa, "
+					+ "pj.id_jogador, j.nome, pj.estado, "
+					+ "case when (? = 1 or ue.id_escalao_epoca is not null) then coalesce(pj.motivo, '') else '' end as motivo, "
+					+ "(? = 1 or ue.id_escalao_epoca is not null) as propria "
+					+ "from escalao_epoca ea "
+					+ "inner join epoca e on e.id = ea.id_epoca and e.tenant_id = ? "
+					+ "inner join escalao_epoca ee on ee.id_epoca = ea.id_epoca and ee.id <> ea.id "
+					+ "inner join presencas p on p.id_equipa = ee.id "
+					+ "inner join presenca_jogador pj on pj.id_presenca = p.id "
+					+ "inner join jogador j on j.id = pj.id_jogador "
+					+ "left join (select distinct id_escalao_epoca from utilizadores_escalao where id_utilizador = ?) ue "
+					+ "on ue.id_escalao_epoca = p.id_equipa "
+					+ "where ea.id = ? "
+					+ "and pj.id_jogador in (select eej.id_jogador from escalao_epoca_jogador eej where eej.id_escalao_epoca = ea.id) "
+					+ "and ((? = 1 and ? = 1) or p.`data` between ? and ?) "
+					+ "order by p.data, p.hora, p.id");
+			ps.setInt(1, admin);
+			ps.setInt(2, admin);
+			ps.setInt(3, parmTenantId);
+			ps.setInt(4, parmIdUtilizador == null ? -1 : parmIdUtilizador);
+			ps.setInt(5, parmIdEquipa);
+			ps.setInt(6, parmDataInicio);
+			ps.setInt(7, parmDataFim);
+			ps.setInt(8, parmDataInicio);
+			ps.setInt(9, parmDataFim);
+			ResultSet rs = ps.executeQuery();
+			PresencaData presencaData = null;
+			while (rs.next()) {
+				if (presencaData == null || presencaData.getId() != rs.getInt("id")) {
+					presencaData = new PresencaData(rs.getInt("id"), rs.getInt("data"), rs.getString("hora"),
+							rs.getInt("id_equipa"), rs.getString("nomeequipa"), null, 0, null);
+					presencas.add(presencaData);
+					if (!rs.getBoolean("propria")) {
+						naoProprias.add(presencaData.getId());
+					}
+				}
+				presencaData.addJogador(rs.getInt("id_jogador"), rs.getString("nome"), rs.getString("estado"),
+						rs.getString("motivo"), null);
+			}
+			juntaFisicos(conn, presencas);
+			for (PresencaData p : presencas) {
+				if (naoProprias.contains(p.getId())) {
+					for (PresencaJogadorData j : p.getJogadoresPresenca()) {
+						for (PresencaJogadorFisicoData f : j.getFisicos()) {
+							f.setMotivo("");
+						}
+					}
+				}
+			}
+			return presencas;
+		} catch (SQLException e) {
+			log.error("PresencaHelper | loadPresencasOutrosEscaloes | idEquipa:{} | Erro: {}", parmIdEquipa, e.getMessage());
+			throw new IllegalStateException("Erro ao carregar presenças noutros escalões", e);
+		}
 	}
 
 	public PresencaData loadPresencasbyID(int id) {

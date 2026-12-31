@@ -274,6 +274,34 @@ public class PresencaWS {
 		return MicroCicloWS.json(dashboardHelper.resumoTreinos(identidade, equipa, periodo), "dashboard/resumoTreinos");
 	}
 
+	/**
+	 * presencas-outros-escaloes (B2): sempre com identidade, tenant e equipa acessivel (como resumoTreinos); a
+	 * permissao GERIR_PRESENCAS vem do interceptor. ATLETA: 403. Datas YYYYMMDD ou 1/1 ("Todos").
+	 */
+	@PutMapping("/getPresencasOutrosEscaloes/{tenantId}/{idEquipa}/{dataInicio}/{dataFim}")
+	@ResponseBody
+	public String getPresencasOutrosEscaloes(@PathVariable String tenantId, @PathVariable String idEquipa,
+			@PathVariable String dataInicio, @PathVariable String dataFim, HttpServletRequest request) {
+		Identidade identidade = autorizacaoHelper.exigeIdentidade(request, MicroCicloWS.numero(tenantId, "Tenant"));
+		if (identidade.isAtleta()) {
+			throw new AcessoNegadoException();
+		}
+		int equipa = MicroCicloWS.numero(idEquipa, "Equipa");
+		if (!autorizacaoHelper.temAcessoAoRecurso(identidade, TipoRecurso.EQUIPA, equipa)) {
+			throw new AcessoNegadoException();
+		}
+		int ini = MicroCicloWS.numero(dataInicio, "Período");
+		int fim = MicroCicloWS.numero(dataFim, "Período");
+		boolean todos = ini == 1 && fim == 1;
+		boolean datas = ini >= 19000101 && fim <= 99991231 && ini <= fim;
+		if (!todos && !datas) {
+			throw new PedidoInvalidoException("Período inválido.");
+		}
+		log.info("PresencaWS | getPresencasOutrosEscaloes | idEquipa:{} inicio:{} fim:{}", equipa, ini, fim);
+		return MicroCicloWS.json(presencaHelper.loadPresencasOutrosEscaloes(ini, fim, equipa, identidade.getTenantId(),
+				identidade.isAdmin() ? null : identidade.getIdUtilizador()), "getPresencasOutrosEscaloes");
+	}
+
 	@PutMapping("/getPresencaByDatas/{datas}")
 	@ResponseBody
 	public String getPresencasbyDatasID(@PathVariable String datas) {

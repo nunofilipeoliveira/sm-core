@@ -305,6 +305,9 @@ public final class RegrasAcesso {
         // dashboard-treinos (E1): STAFF so nas equipas da conta (recurso); identidade, tenant e equipa tambem no controller
         staff("/dashboard/resumoTreinos/{tenantId}/{idEquipa}/{periodo}").tenant("tenantId")
                 .recurso(TipoRecurso.EQUIPA, "idEquipa").paraStaff().permissao(GERIR_PRESENCAS);
+        // presencas-outros-escaloes: identidade, tenant e equipa tambem no controller
+        staff("/getPresencasOutrosEscaloes/{tenantId}/{idEquipa}/{dataInicio}/{dataFim}").tenant("tenantId")
+                .recurso(TipoRecurso.EQUIPA, "idEquipa").paraStaff().permissao(GERIR_PRESENCAS);
 
         // LoginWS (gestao de contas: so ADMIN)
         admin("/getAllUser/{parmTenantId}").tenant("parmTenantId");
