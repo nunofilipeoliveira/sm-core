@@ -748,6 +748,17 @@ public class WahaNotificacaoHelper {
 			d.setClube(whatsappHelper.clube(parmTenant));
 			String nome = whatsappHelper.nameTenant(parmTenant);
 			d.setLink(nome == null ? "" : "https://sm.com.pt/" + nome);
+			// clube e link do proprio tenant nos exemplos: a pre-visualizacao e o teste levam o cartao deste clube
+			for (WahaTipoData t : d.getTipos()) {
+				Map<String, String> exemplos = new LinkedHashMap<>(t.getExemplos());
+				if (d.getClube() != null && !d.getClube().isEmpty()) {
+					exemplos.computeIfPresent("clube", (k, v) -> d.getClube());
+				}
+				if (!d.getLink().isEmpty()) {
+					exemplos.computeIfPresent("link", (k, v) -> d.getLink());
+				}
+				t.setExemplos(exemplos);
+			}
 			return d;
 		} catch (SQLException e) {
 			throw erroBD("notificacoes", e);
