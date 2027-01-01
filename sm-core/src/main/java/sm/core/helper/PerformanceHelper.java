@@ -68,7 +68,7 @@ public class PerformanceHelper {
 			resumo.setTotal_treinos(contarTreinosEquipa(conn, parmIdEquipa, parmDataInicio, parmDataFim));
 
 			StringBuilder sql = new StringBuilder();
-			sql.append("select eej.id_jogador, j.nome, count(p.id) as total_registos, ");
+			sql.append("select eej.id_jogador, j.nome, j.guarda_redes, count(p.id) as total_registos, ");
 			sql.append("sum(case when p.id is not null and pj.estado = ? then 1 else 0 end) as total_presencas, ");
 			sql.append("sum(case when p.id is not null and pj.estado like ? then 1 else 0 end) as total_ausencias_avisou, ");
 			sql.append("sum(case when p.id is not null and pj.estado like ? then 1 else 0 end) as total_ausencias_nao_avisou, ");
@@ -88,7 +88,7 @@ public class PerformanceHelper {
 			if (parmDataInicio != null && parmDataFim != null) {
 				sql.append("and (pj.id_presenca is null or p.`data` between ? and ?) ");
 			}
-			sql.append("group by eej.id_jogador, j.nome ");
+			sql.append("group by eej.id_jogador, j.nome, j.guarda_redes ");
 			sql.append("order by j.nome");
 
 			PreparedStatement preparedStatement = conn.prepareStatement(sql.toString());
@@ -112,6 +112,7 @@ public class PerformanceHelper {
 				PerformanceResumoJogadorData jogador = new PerformanceResumoJogadorData();
 				jogador.setId_jogador(rs.getInt("id_jogador"));
 				jogador.setNome_jogador(rs.getString("nome"));
+				jogador.setGr(rs.getBoolean("guarda_redes"));
 				jogador.setTotal_treinos(rs.getInt("total_registos"));
 				jogador.setTotal_presencas(rs.getInt("total_presencas"));
 				jogador.setTotal_ausencias_avisou(rs.getInt("total_ausencias_avisou"));

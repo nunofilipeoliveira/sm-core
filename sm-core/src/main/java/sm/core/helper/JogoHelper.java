@@ -338,37 +338,49 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 	}
 
 	/**
-	 * Atualiza só os campos "de ficha" de cada jogador (capitão, número, estado da
-	 * convocatória, observações) sem tocar em estatísticas, 5 inicial, em campo,
+	 * Atualiza só os campos "de ficha" de cada jogador (capitão, número, GR, estado
+	 * da convocatória, observações) sem tocar em estatísticas, 5 inicial, em campo,
 	 * tempo de jogo ou exclusão — esses ficam exatamente como o cronómetro os
 	 * deixou. Se um jogador ainda não tiver linha em jogo_jogador (ex: adicionado
-	 * agora à convocatória), cria uma nova, com as estatísticas a começar do zero.
+	 * agora à convocatória), cria uma nova, com as estatísticas a começar do zero
+	 * e o GR do pedido ou, se convocado, o da ficha.
 	 */
 	private void atualizarFichaJogadoresPreservandoCronometro(Connection conn, JogoData jogo) throws SQLException {
 		PreparedStatement update = conn.prepareStatement(
-				"UPDATE jogo_jogador SET capitao = ?, numero = ?, estado = ?, obs = ? WHERE id_jogo = ? AND id_jogador = ?");
+				"UPDATE jogo_jogador SET capitao = ?, numero = ?, estado = ?, obs = ?, gr = ? WHERE id_jogo = ? AND id_jogador = ?");
 		PreparedStatement insert = conn.prepareStatement(
-				"INSERT INTO jogo_jogador (id_jogo, id_jogador, capitao, numero, estado, obs) VALUES (?, ?, ?, ?, ?, ?)");
+				"INSERT INTO jogo_jogador (id_jogo, id_jogador, capitao, numero, estado, obs, gr) VALUES (?, ?, ?, ?, ?, ?, ?)");
+		PreparedStatement grFicha = conn.prepareStatement("SELECT guarda_redes FROM jogador WHERE id = ?");
 		for (JogadorJogo jogador : jogo.getJogadores()) {
 			update.setBoolean(1, jogador.getCapitao());
 			update.setInt(2, jogador.getNumero());
 			update.setString(3, jogador.getEstado());
 			update.setString(4, jogador.getObs());
-			update.setInt(5, jogo.getId());
-			update.setInt(6, jogador.getId_jogador());
+			update.setBoolean(5, jogador.isGr());
+			update.setInt(6, jogo.getId());
+			update.setInt(7, jogador.getId_jogador());
 			int linhas = update.executeUpdate();
 			if (linhas == 0) {
+				boolean gr = jogador.isGr();
+				if (!gr && "CONVOCADO".equals(jogador.getEstado())) {
+					grFicha.setInt(1, jogador.getId_jogador());
+					try (ResultSet rs = grFicha.executeQuery()) {
+						gr = rs.next() && rs.getBoolean("guarda_redes");
+					}
+				}
 				insert.setInt(1, jogo.getId());
 				insert.setInt(2, jogador.getId_jogador());
 				insert.setBoolean(3, jogador.getCapitao());
 				insert.setInt(4, jogador.getNumero());
 				insert.setString(5, jogador.getEstado());
 				insert.setString(6, jogador.getObs());
+				insert.setBoolean(7, gr);
 				insert.executeUpdate();
 			}
 		}
 		update.close();
 		insert.close();
+		grFicha.close();
 	}
 
 	public boolean deleteJogo(int id) {
@@ -466,6 +478,7 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 				jogador.setTitular(rsJogadores.getBoolean("titular"));
 				jogador.setEmCampo(rsJogadores.getBoolean("em_campo"));
 				jogador.setTempoJogoSegundos(rsJogadores.getInt("tempo_jogo_segundos"));
+				jogador.setGuarda_redes(rsJogadores.getBoolean("guarda_redes"));
 				Object excluidoAte = rsJogadores.getObject("excluido_ate_segundos");
 				jogador.setExcluidoAteSegundos(excluidoAte != null ? rsJogadores.getInt("excluido_ate_segundos") : null);
 				listaJogadores.add(jogador);
@@ -596,21 +609,23 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 
         // Buscar o número de cada jogador e inserir na convocatória
         selectStatement = conn.prepareStatement(
-            "SELECT CASE WHEN numero = '' OR numero IS NULL THEN 0 ELSE CAST(numero AS UNSIGNED) END AS numero " +
+            "SELECT CASE WHEN numero = '' OR numero IS NULL THEN 0 ELSE CAST(numero AS UNSIGNED) END AS numero, guarda_redes " +
             "FROM jogador WHERE id = ?"
         );
 
         insertStatement = conn.prepareStatement(
-            "INSERT INTO jogo_jogador (id_jogo, id_jogador, estado, obs, numero) VALUES (?, ?, ?, ?, ?)"
+            "INSERT INTO jogo_jogador (id_jogo, id_jogador, estado, obs, numero, gr) VALUES (?, ?, ?, ?, ?, ?)"
         );
 
         for (JogadorConvocado jogador : convocatoriaData.getJogadoresConvocatoria()) {
-            // Obter o número do jogador
+            // Obter o número e o GR da ficha do jogador
             selectStatement.setInt(1, jogador.getId_jogador());
             ResultSet rs = selectStatement.executeQuery();
             int numero = 0;
+            boolean guardaRedes = false;
             if (rs.next()) {
                 numero = rs.getInt("numero");
+                guardaRedes = rs.getBoolean("guarda_redes");
             }
             rs.close();
 
@@ -620,6 +635,8 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
             insertStatement.setString(3, jogador.getEstado());
             insertStatement.setString(4, jogador.getObs());
             insertStatement.setInt(5, numero);
+            // GR do jogo pré-marcado a partir da ficha, só para os convocados
+            insertStatement.setBoolean(6, "CONVOCADO".equals(jogador.getEstado()) && guardaRedes);
             insertStatement.addBatch();
         }
 
@@ -672,7 +689,7 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 		ArrayList<JogadorConvocado> jogadoresConvocados = new ArrayList<JogadorConvocado>();
 
 		try (Connection conn = dbUtils.getConnection()) {
-			PreparedStatement preparedStatement = conn.prepareStatement("SELECT id_jogador, nome, jogo_jogador.estado, obs, licença FROM jogo_jogador inner join jogador on jogo_jogador.id_jogador = jogador.id WHERE id_jogo = ?");
+			PreparedStatement preparedStatement = conn.prepareStatement("SELECT id_jogador, nome, jogo_jogador.estado, obs, licença, jogo_jogador.gr, jogador.guarda_redes FROM jogo_jogador inner join jogador on jogo_jogador.id_jogador = jogador.id WHERE id_jogo = ?");
 
 			preparedStatement.setInt(1, jogoId);
 			ResultSet rs = preparedStatement.executeQuery();
@@ -682,7 +699,10 @@ public ArrayList<JogoData> getAllJogosByEquipa(int parmEquipaID) {
 			}
 
 			while (rs.next()) {
-				jogadoresConvocados.add(new JogadorConvocado(rs.getInt("id_jogador"), rs.getString("nome"), rs.getString("estado"), rs.getString("obs"), rs.getString("licença")));
+				JogadorConvocado convocado = new JogadorConvocado(rs.getInt("id_jogador"), rs.getString("nome"), rs.getString("estado"), rs.getString("obs"), rs.getString("licença"));
+				convocado.setGr(rs.getBoolean("gr"));
+				convocado.setGuarda_redes(rs.getBoolean("guarda_redes"));
+				jogadoresConvocados.add(convocado);
 			}
 			indisponibilidadeHelper.anotaConvocatoria(conn, jogoId, jogadoresConvocados); // Indisponibilidades (Z10)
 

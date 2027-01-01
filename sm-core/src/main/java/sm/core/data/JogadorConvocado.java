@@ -85,4 +85,27 @@ public class JogadorConvocado {
     }
 
     
+
+	// GR do jogo (jogo_jogador.gr)
+	private Boolean gr;
+
+	public Boolean getGr() {
+		return gr;
+	}
+
+	public void setGr(Boolean gr) {
+		this.gr = gr;
+	}
+
+	// guarda-redes da ficha (jogador.guarda_redes)
+	private Boolean guarda_redes;
+
+	public Boolean getGuarda_redes() {
+		return guarda_redes;
+	}
+
+	public void setGuarda_redes(Boolean guarda_redes) {
+		this.guarda_redes = guarda_redes;
+	}
+
 }

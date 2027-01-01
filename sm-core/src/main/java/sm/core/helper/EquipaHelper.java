@@ -232,7 +232,7 @@ public class EquipaHelper {
 
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement preparedStatement = conn
-					.prepareStatement("select	ee.id,	e2.Descritivo ,	e.Nome,	j.id, j.nome, j.numero,	j.data_nascimento, j.Tenant_id\r\n"
+					.prepareStatement("select	ee.id,	e2.Descritivo ,	e.Nome,	j.id, j.nome, j.numero,	j.data_nascimento, j.Tenant_id, j.guarda_redes\r\n"
 							+ "from escalao_epoca ee\r\n"
 							+ "inner join escalao e on	e.id = ee.id_escalao\r\n"
 							+ "inner join epoca e2 on	ee.id_epoca = e2.id\r\n"
@@ -260,6 +260,7 @@ public class EquipaHelper {
 				tmpJogador.setNumero(rs.getString("j.numero"));
 				tmpJogador.setData_nascimento(rs.getInt("j.data_nascimento"));
 				tmpJogador.setTenant_id(rs.getInt("tenant_id"));
+				tmpJogador.setGuarda_redes(rs.getBoolean("j.guarda_redes"));
 				equipaData.addJogador(tmpJogador);
 
 			}

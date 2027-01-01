@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -62,6 +63,7 @@ public class JogadorHelper {
 							rs.getString("observacoes"), rs.getString("numero"), rs.getString("cc"), rs.getInt("nif"),
 							rs.getInt("licença"), rs.getInt("tenant_id"));
 					jogadorData.setEstado(rs.getString("estado"));
+					jogadorData.setGuarda_redes(rs.getBoolean("guarda_redes"));
 					int idPrincipal = rs.getInt("id_principal");
 					if (!rs.wasNull()) {
 						jogadorData.setIdUnificadoEm(idPrincipal);
@@ -255,7 +257,7 @@ public class JogadorHelper {
 		
 			if (!allJogadores) {
 				
-				preparedStatement = conn.prepareStatement("select j.id, j.nome, ee.nome  from jogador j \r\n"
+				preparedStatement = conn.prepareStatement("select j.id, j.nome, ee.nome, j.guarda_redes  from jogador j \r\n"
 						+ "inner join escalao_epoca_jogador eej on j.id =eej.id_jogador \r\n"
 						+ "inner join escalao_epoca ee ON ee.id =eej.id_escalao_epoca\r\n"
 						+ "inner join epoca e on e.id =ee.id_epoca where  e.estado =1\r\n"
@@ -274,12 +276,13 @@ public class JogadorHelper {
 				while (rs.next()) {
 
 					jogador = new ElementoSeleccao(rs.getInt("j.id"), rs.getString("j.nome"), rs.getString("ee.nome"));
+					jogador.setGr(rs.getBoolean("j.guarda_redes"));
 					jogadoresDisponiveis.add(jogador);
 
 				}
 			} else {
 
-				preparedStatement = conn.prepareStatement("select j.id, j.nome, \"\" from jogador j \r\n"
+				preparedStatement = conn.prepareStatement("select j.id, j.nome, \"\", j.guarda_redes from jogador j \r\n"
 								+ "where estado='1' and j.tenant_id =?");
 
 				preparedStatement.setInt(1, parmTenandId);
@@ -292,6 +295,7 @@ public class JogadorHelper {
 				while (rs.next()) {
 
 					jogador = new ElementoSeleccao(rs.getInt("j.id"), rs.getString("j.nome"), "");
+					jogador.setGr(rs.getBoolean("j.guarda_redes"));
 					jogadoresDisponiveis.add(jogador);
 
 				}
@@ -360,10 +364,17 @@ public class JogadorHelper {
 						rs.getString("morada"), rs.getString("cidade"), rs.getString("codigo_postal"),
 						rs.getString("observacoes"), rs.getString("numero"), rs.getString("cc"), rs.getInt("nif"),
 						rs.getInt("licença"), rs.getInt("tenant_id"));
+				jogadorData.setGuarda_redes(rs.getBoolean("guarda_redes"));
 
 			}
 
 			// Realiza a comparação campo a campo e regita no histórico.
+			// guarda-redes: null = nao veio no pedido, nao muda nem fica no historico
+			if (parmJogador.getGuarda_redes() != null
+					&& !parmJogador.getGuarda_redes().equals(Boolean.TRUE.equals(jogadorData.getGuarda_redes()))) {
+				registaHistorico(parmIdUtilizador, parmJogador.getId(), conn, "Guarda-redes",
+						simNao(Boolean.TRUE.equals(jogadorData.getGuarda_redes())), simNao(parmJogador.getGuarda_redes()));
+			}
 			if (!parmJogador.getNome().equals(jogadorData.getNome())) {
 				registaHistorico(parmIdUtilizador, parmJogador.getId(), conn, "nome", jogadorData.getNome(),
 						parmJogador.getNome());
@@ -451,7 +462,8 @@ public class JogadorHelper {
 							+ "	mae_nome =? ,\r\n" + "	mae_email =? ,\r\n" + "	mae_telemovel =? ,\r\n"
 							+ "	morada =? ,\r\n" + "	cidade =? ,\r\n" + "	codigo_postal =? ,\r\n"
 							+ "	observacoes =? ,\r\n" + "	numero =? ,\r\n" + "	nome_completo =? ,\r\n"
-							+ "	nif =? ,\r\n" + "	cc =? ,\r\n" + "	licença =?\r\n" + "where\r\n" + "	id =?");
+							+ "	nif =? ,\r\n" + "	cc =? ,\r\n" + "	licença =? ,\r\n"
+							+ "	guarda_redes = COALESCE(?, guarda_redes)\r\n" + "where\r\n" + "	id =?");
 
 			preparedStatement.setString(1, parmJogador.getNome());
 			preparedStatement.setInt(2, parmJogador.getData_nascimento());
@@ -472,7 +484,12 @@ public class JogadorHelper {
 			preparedStatement.setInt(17, parmJogador.getNIF());
 			preparedStatement.setString(18, parmJogador.getCC());
 			preparedStatement.setInt(19, parmJogador.getLicenca());
-			preparedStatement.setInt(20, parmJogador.getId());
+			if (parmJogador.getGuarda_redes() == null) {
+				preparedStatement.setNull(20, Types.BOOLEAN);
+			} else {
+				preparedStatement.setBoolean(20, parmJogador.getGuarda_redes());
+			}
+			preparedStatement.setInt(21, parmJogador.getId());
 			preparedStatement.executeUpdate();
 
 
@@ -523,8 +540,8 @@ public class JogadorHelper {
 		int generatedId = 0;
 
 			PreparedStatement preparedStatement = conn.prepareStatement(
-					"INSERT INTO jogador(nome, data_nascimento, email, telemovel, pai_nome, pai_email, pai_telemovel, mae_nome, mae_email, mae_telemovel, morada, cidade, codigo_postal, observacoes, numero, nome_completo, nif, cc, licença, tenant_id, estado) VALUES\r\n"
-							+ "	 (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
+					"INSERT INTO jogador(nome, data_nascimento, email, telemovel, pai_nome, pai_email, pai_telemovel, mae_nome, mae_email, mae_telemovel, morada, cidade, codigo_postal, observacoes, numero, nome_completo, nif, cc, licença, tenant_id, estado, guarda_redes) VALUES\r\n"
+							+ "	 (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
 					Statement.RETURN_GENERATED_KEYS);
 
 			preparedStatement.setString(1, parmJogador.getNome());
@@ -547,6 +564,7 @@ public class JogadorHelper {
 			preparedStatement.setString(18, parmJogador.getCC());
 			preparedStatement.setInt(19, parmJogador.getLicenca());
 			preparedStatement.setInt(20, parmTenantID);
+			preparedStatement.setBoolean(21, Boolean.TRUE.equals(parmJogador.getGuarda_redes()));
 
 			int affectedRows = preparedStatement.executeUpdate();
 
@@ -621,6 +639,9 @@ public class JogadorHelper {
 
 						registaHistorico(parmIdUtilizador, parmJogador.getId(), conn, "Telemovel",
 								jogadorData.getTelemovel(), parmJogador.getTelemovel());
+
+						registaHistorico(parmIdUtilizador, parmJogador.getId(), conn, "Guarda-redes", "",
+								simNao(Boolean.TRUE.equals(parmJogador.getGuarda_redes())));
 
 					} else {
 						throw new SQLException("Falha ao obter o ID gerado.");
@@ -739,6 +760,10 @@ public class JogadorHelper {
 		ps.setInt(1, parmId);
 		ResultSet rs = ps.executeQuery();
 		return rs.next() ? rs.getInt(1) : 0;
+	}
+
+	private static String simNao(boolean valor) {
+		return valor ? "Sim" : "Não";
 	}
 
 	void registaHistorico(int parmIdUtilizador, int id_Jogador, Connection conn, String campo,

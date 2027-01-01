@@ -256,6 +256,10 @@ public class UnificacaoJogadorHelper {
 										: "O convite pendente do secundário passa para o principal.");
 			}
 			p.avisos.add("A foto do secundário só é copiada se o principal não tiver foto.");
+			Set<Integer> gr = grDe(conn, a, b, tenant);
+			if (gr.contains(b) && !gr.contains(a)) {
+				p.avisos.add("O secundário é guarda-redes: a ficha que fica passa a guarda-redes.");
+			}
 			return p;
 		} catch (SQLException e) {
 			log.error("preview | Erro SQL", e);
@@ -480,6 +484,16 @@ public class UnificacaoJogadorHelper {
 								finalA.get(c));
 					}
 				}
+				// Q12: basta um ser guarda-redes (fora da lista CAMPOS: a coluna e TINYINT, lida so pelo filtro)
+				Set<Integer> gr = grDe(conn, a, b, tenant);
+				if (gr.contains(b) && !gr.contains(a)) {
+					ps = conn.prepareStatement("update jogador set guarda_redes = 1 where id = ? and tenant_id = ?");
+					ps.setInt(1, a);
+					ps.setInt(2, tenant);
+					ps.executeUpdate();
+					jogadorHelper.registaHistorico(idUtilizador, a, conn, "Unificação | Guarda-redes", "Não", "Sim");
+					detalhe.put("guarda_redes", "principal passa a GR");
+				}
 				jogadorHelper.registaHistorico(idUtilizador, a, conn, "Unificação", nomeB + " (" + b + ")",
 						"unificado nesta ficha");
 
@@ -565,6 +579,21 @@ public class UnificacaoJogadorHelper {
 			String nomeSec = fichas.get(sec).get("nome");
 			throw new ConflitoException(nomeSec + " (" + sec + ") já foi unificado noutra ficha (" + pri + ").");
 		}
+	}
+
+	/** Ids (de a e b) que sao guarda-redes na ficha. */
+	private static Set<Integer> grDe(Connection conn, int a, int b, int tenant) throws SQLException {
+		PreparedStatement ps = conn.prepareStatement(
+				"select id from jogador where id in (?, ?) and tenant_id = ? and guarda_redes = 1");
+		ps.setInt(1, a);
+		ps.setInt(2, b);
+		ps.setInt(3, tenant);
+		ResultSet rs = ps.executeQuery();
+		Set<Integer> gr = new java.util.HashSet<>();
+		while (rs.next()) {
+			gr.add(rs.getInt("id"));
+		}
+		return gr;
 	}
 
 	private static Integer staffDe(Connection conn, int idJogador, int tenant) throws SQLException {

@@ -83,4 +83,16 @@ public class PresencaJogadorData {
 	public void setNome_jogador(String nome_jogador) {
 		this.nome_jogador = nome_jogador;
 	}
+
+	// guarda-redes da ficha (so leitura)
+	private Boolean gr;
+
+	public Boolean getGr() {
+		return gr;
+	}
+
+	public void setGr(Boolean gr) {
+		this.gr = gr;
+	}
+
 }

@@ -314,6 +314,7 @@ public class ImportacaoHelper {
 			jogador.setCC(texto(parmValores, CampoImportacao.CC));
 			jogador.setNIF(numero(parmValores, CampoImportacao.NIF));
 			jogador.setLicenca(numero(parmValores, CampoImportacao.LICENCA));
+			jogador.setGuarda_redes("1".equals(parmValores.get(CampoImportacao.GUARDA_REDES)));
 			return jogadorHelper.insereJogador(conn, jogador, ctx.tenant, ctx.utilizador);
 		}
 		StaffData staff = new StaffData();
@@ -364,7 +365,9 @@ public class ImportacaoHelper {
 		for (CampoImportacao campo : campos) {
 			if (!parmValores.get(campo).equals(lerValor(rs, campo))) {
 				mudar.add(campo);
-				String antigo = rs.getString(campo.getColuna());
+				// SIM_NAO lido com getBoolean (nunca por texto: depende do driver)
+				String antigo = campo.getFormato() == CampoImportacao.Formato.SIM_NAO ? lerValor(rs, campo)
+						: rs.getString(campo.getColuna());
 				antigos.add(antigo == null ? "" : antigo);
 			}
 		}
@@ -382,6 +385,8 @@ public class ImportacaoHelper {
 		for (CampoImportacao campo : mudar) {
 			if (campo.isNumerico()) {
 				preparedStatement.setLong(indice++, Long.parseLong(parmValores.get(campo)));
+			} else if (campo.getFormato() == CampoImportacao.Formato.SIM_NAO) {
+				preparedStatement.setInt(indice++, Integer.parseInt(parmValores.get(campo)));
 			} else {
 				preparedStatement.setString(indice++, parmValores.get(campo));
 			}
@@ -393,8 +398,8 @@ public class ImportacaoHelper {
 		for (int i = 0; i < mudar.size(); i++) {
 			CampoImportacao campo = mudar.get(i);
 			if (ctx.isJogador()) {
-				jogadorHelper.registaHistorico(ctx.utilizador, parmAlvo.id, conn, campo.getRotulo(), antigos.get(i),
-						parmValores.get(campo));
+				jogadorHelper.registaHistorico(ctx.utilizador, parmAlvo.id, conn, campo.getRotulo(),
+						CampoImportacao.legivel(campo, antigos.get(i)), CampoImportacao.legivel(campo, parmValores.get(campo)));
 			} else {
 				staffHelper.registaHistoricoStaff(ctx.utilizador, parmAlvo.id, conn, campo.getRotulo(), antigos.get(i),
 						parmValores.get(campo));
@@ -748,7 +753,7 @@ public class ImportacaoHelper {
 	private List<Pessoa> carregaJogadores(Connection conn, int parmTenant) throws SQLException {
 		PreparedStatement preparedStatement = conn.prepareStatement("SELECT id, nome, nome_completo, data_nascimento, "
 				+ "email, telemovel, pai_nome, pai_email, pai_telemovel, mae_nome, mae_email, mae_telemovel, morada, "
-				+ "cidade, codigo_postal, observacoes, numero, nif, cc, `licença`, estado, 0 as ligado "
+				+ "cidade, codigo_postal, observacoes, numero, nif, cc, `licença`, guarda_redes, estado, 0 as ligado "
 				+ "FROM jogador WHERE tenant_id=?");
 		preparedStatement.setInt(1, parmTenant);
 		return lerPessoas(preparedStatement.executeQuery(), CampoImportacao.JOGADOR);
@@ -794,6 +799,9 @@ public class ImportacaoHelper {
 		if (parmCampo.isNumerico()) {
 			long numero = rs.getLong(parmCampo.getColuna());
 			return numero == 0 ? "" : String.valueOf(numero);
+		}
+		if (parmCampo.getFormato() == CampoImportacao.Formato.SIM_NAO) {
+			return rs.getBoolean(parmCampo.getColuna()) ? "1" : "0";
 		}
 		return CampoImportacao.limpa(rs.getString(parmCampo.getColuna()));
 	}

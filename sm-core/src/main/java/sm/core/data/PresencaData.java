@@ -141,12 +141,14 @@ public class PresencaData {
 		this.jogadoresPresenca.add(new PresencaJogadorData(idjogador, nome, estado, motivo));
 	}
 
-	public void addJogador(int idjogador, String nome, String estado, String motivo, Integer classificacao) {
+	public PresencaJogadorData addJogador(int idjogador, String nome, String estado, String motivo, Integer classificacao) {
 		if (this.jogadoresPresenca == null) {
 			this.jogadoresPresenca = new ArrayList<PresencaJogadorData>();
 		}
 
-		this.jogadoresPresenca.add(new PresencaJogadorData(idjogador, nome, estado, motivo, classificacao));
+		PresencaJogadorData jogador = new PresencaJogadorData(idjogador, nome, estado, motivo, classificacao);
+		this.jogadoresPresenca.add(jogador);
+		return jogador;
 	}
 
 	public void addStaff(int idstaff, String nome, String estado, String motivo) {

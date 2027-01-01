@@ -112,4 +112,16 @@ public class TreinoConvocadoData {
 	public void setAvisou(boolean avisou) {
 		this.avisou = avisou;
 	}
+
+	// guarda-redes da ficha
+	private Boolean gr;
+
+	public Boolean getGr() {
+		return gr;
+	}
+
+	public void setGr(Boolean gr) {
+		this.gr = gr;
+	}
+
 }

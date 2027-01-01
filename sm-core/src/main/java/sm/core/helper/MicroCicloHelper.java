@@ -4075,8 +4075,42 @@ public class MicroCicloHelper {
 							: TEXTO_TREINADOR.equals(m.group(2)) ? QUALIDADE_TREINADOR : QUALIDADE_ADMINISTRADOR);
 				}
 			}
+			marcaGR(conn, tenant, detalhe);
 			return detalhe;
 		});
+	}
+
+	/** atleta-guarda-redes (B12): marca o GR da ficha nos convocados e nas ausencias do detalhe. */
+	private static void marcaGR(Connection conn, int parmTenant, TreinoDetalheData parmDetalhe) throws SQLException {
+		List<Integer> ids = new ArrayList<>();
+		for (TreinoConvocadoData c : parmDetalhe.getConvocatoria()) {
+			ids.add(c.getIdJogador());
+		}
+		for (TreinoAusenciaData a : parmDetalhe.getAusencias()) {
+			ids.add(a.getIdJogador());
+		}
+		if (ids.isEmpty()) {
+			return;
+		}
+		Set<Integer> gr = new HashSet<>();
+		try (PreparedStatement ps = conn.prepareStatement("select id from jogador where tenant_id = ? and guarda_redes = 1 "
+				+ "and id in (" + marcas(ids.size()) + ")")) {
+			ps.setInt(1, parmTenant);
+			for (int i = 0; i < ids.size(); i++) {
+				ps.setInt(i + 2, ids.get(i));
+			}
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					gr.add(rs.getInt("id"));
+				}
+			}
+		}
+		for (TreinoConvocadoData c : parmDetalhe.getConvocatoria()) {
+			c.setGr(gr.contains(c.getIdJogador()));
+		}
+		for (TreinoAusenciaData a : parmDetalhe.getAusencias()) {
+			a.setGr(gr.contains(a.getIdJogador()));
+		}
 	}
 
 	static TreinoAusenciaData lerAusencia(ResultSet rs) throws SQLException {

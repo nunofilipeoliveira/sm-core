@@ -101,4 +101,16 @@ public class TreinoAusenciaData {
 	public void setIndisponivelAte(Integer indisponivelAte) {
 		this.indisponivelAte = indisponivelAte;
 	}
+
+	// guarda-redes da ficha
+	private Boolean gr;
+
+	public Boolean getGr() {
+		return gr;
+	}
+
+	public void setGr(Boolean gr) {
+		this.gr = gr;
+	}
+
 }

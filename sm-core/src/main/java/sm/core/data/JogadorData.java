@@ -310,4 +310,15 @@ public class JogadorData {
 		this.nomeUnificadoEm = nomeUnificadoEm;
 	}
 
+	// guarda-redes habitual; null = nao veio no pedido (R7), o updateJogador mantem o gravado
+	private Boolean guarda_redes;
+
+	public Boolean getGuarda_redes() {
+		return guarda_redes;
+	}
+
+	public void setGuarda_redes(Boolean guarda_redes) {
+		this.guarda_redes = guarda_redes;
+	}
+
 }

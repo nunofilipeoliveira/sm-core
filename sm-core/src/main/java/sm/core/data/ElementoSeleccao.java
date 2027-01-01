@@ -32,4 +32,16 @@ public class ElementoSeleccao {
 	
 	
 	
+
+	// guarda-redes da ficha (null no staff)
+	private Boolean gr;
+
+	public Boolean getGr() {
+		return gr;
+	}
+
+	public void setGr(Boolean gr) {
+		this.gr = gr;
+	}
+
 }

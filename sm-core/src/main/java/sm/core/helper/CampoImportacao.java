@@ -19,6 +19,8 @@ public enum CampoImportacao {
 	CC("cc", "cc", "CC", 100, 0, Formato.TEXTO, true, false),
 	LICENCA("licenca", "licença", "Licença", 0, 0, Formato.LICENCA, true, true),
 	NUMERO("numero", "numero", "Numero", 3, 0, Formato.TEXTO, true, false),
+	/** So jogador: guarda-redes habitual (TINYINT(1)); valor normalizado "1"/"0". */
+	GUARDA_REDES("guarda_redes", "guarda_redes", "Guarda-redes", 0, 0, Formato.SIM_NAO, true, false),
 	EMAIL("email", "email", "Email", 100, 100, Formato.EMAIL, true, true),
 	TELEMOVEL("telemovel", "telemovel", "Telemovel", 100, 100, Formato.TEXTO, true, true),
 	MORADA("morada", "morada", "Morada", 100, 100, Formato.TEXTO, true, true),
@@ -35,7 +37,7 @@ public enum CampoImportacao {
 	FUNCAO("funcao", null, "Função", 0, 0, Formato.FUNCAO, false, true);
 
 	public enum Formato {
-		TEXTO, EMAIL, DATA, NIF, LICENCA, FUNCAO
+		TEXTO, EMAIL, DATA, NIF, LICENCA, FUNCAO, SIM_NAO
 	}
 
 	public static final String JOGADOR = "JOGADOR";
@@ -173,6 +175,10 @@ public enum CampoImportacao {
 			}
 			return Valor.ok(digitos);
 		}
+		case SIM_NAO: {
+			String simNao = simNao(valor);
+			return simNao == null ? Valor.erro("Valor inválido para Guarda-redes (use Sim ou Não).") : Valor.ok(simNao);
+		}
 		case FUNCAO: {
 			String funcao = funcao(valor);
 			return funcao == null ? Valor.erro("Função inválida (Treinador, T-adjunto ou Seccionista).")
@@ -196,6 +202,33 @@ public enum CampoImportacao {
 		default:
 			return null;
 		}
+	}
+
+	/** Sim/nao (sem acentos, maiusculas nem pontuacao): "1", "0" ou {@code null}. */
+	public static String simNao(String parmValor) {
+		String chave = semAcentos(limpa(parmValor)).toLowerCase().replaceAll("[^a-z0-9]", "");
+		switch (chave) {
+		case "sim":
+		case "s":
+		case "1":
+		case "x":
+		case "gr":
+			return "1";
+		case "nao":
+		case "n":
+		case "0":
+			return "0";
+		default:
+			return null;
+		}
+	}
+
+	/** Valor para o historico: "Sim"/"Nao" nos campos SIM_NAO; nos outros, o proprio valor. */
+	public static String legivel(CampoImportacao parmCampo, String parmValor) {
+		if (parmCampo.formato != Formato.SIM_NAO) {
+			return parmValor;
+		}
+		return "1".equals(parmValor) ? "Sim" : "0".equals(parmValor) ? "Não" : parmValor;
 	}
 
 	/** R26: sem acentos, minusculas, espacos unicos. */
@@ -252,5 +285,33 @@ public enum CampoImportacao {
 			return Valor.erro("A data tem de estar entre 1900 e hoje.");
 		}
 		return Valor.ok(String.valueOf(ano * 10000 + mes * 100 + dia));
+	}
+
+	/** Self-check do sim/nao, sem BD: {@code java -cp target/classes sm.core.helper.CampoImportacao}. */
+	public static void main(String[] args) {
+		for (String v : new String[] { "Sim", "SIM", " s ", "1", "X", "gr", "GR", "G.R." }) {
+			confirma("1".equals(simNao(v)), "sim: " + v);
+		}
+		for (String v : new String[] { "Não", "nao", "NÃO", "n", "0" }) {
+			confirma("0".equals(simNao(v)), "nao: " + v);
+		}
+		for (String v : new String[] { "talvez", "2", "", "sim nao" }) {
+			confirma(simNao(v) == null, "invalido: " + v);
+		}
+		confirma("1".equals(GUARDA_REDES.valida(JOGADOR, "Sim").valor()), "valida sim");
+		confirma("".equals(GUARDA_REDES.valida(JOGADOR, "  ").valor()) && GUARDA_REDES.valida(JOGADOR, "").erro() == null,
+				"valida vazio = sem valor");
+		confirma(GUARDA_REDES.valida(JOGADOR, "talvez").erro() != null, "valida invalido");
+		confirma(!GUARDA_REDES.existeEm(STAFF) && GUARDA_REDES.existeEm(JOGADOR), "so jogador");
+		confirma(!GUARDA_REDES.isNumerico(), "nao numerico");
+		confirma("Sim".equals(legivel(GUARDA_REDES, "1")) && "Não".equals(legivel(GUARDA_REDES, "0")), "legivel");
+		confirma("abc".equals(legivel(NOME, "abc")), "legivel outro campo");
+		System.out.println("CampoImportacao self-check OK");
+	}
+
+	private static void confirma(boolean parmCondicao, String parmCaso) {
+		if (!parmCondicao) {
+			throw new IllegalStateException("self-check falhou: " + parmCaso);
+		}
 	}
 }

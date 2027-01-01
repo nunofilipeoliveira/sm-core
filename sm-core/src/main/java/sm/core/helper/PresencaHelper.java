@@ -64,19 +64,19 @@ public class PresencaHelper {
 
 			conn = dbUtils.getConnection();
 			PreparedStatement preparedStatement = conn.prepareStatement("select * FROM(\r\n"
-					+ "select p.id, p.data, p.hora, p.id_equipa , ee.nome as nomeequipa, p.datacriacao , p.utilizador_criacao , u.nome as nomeutilizador, pj.id_jogador as id_item, j.nome, pj.estado, pj.motivo, pj.classificacao, 'J' as tipo\r\n"
+					+ "select p.id, p.data, p.hora, p.id_equipa , ee.nome as nomeequipa, p.datacriacao , p.utilizador_criacao , u.nome as nomeutilizador, pj.id_jogador as id_item, j.nome, pj.estado, pj.motivo, pj.classificacao, j.guarda_redes as gr, 'J' as tipo\r\n"
 					+ "from presencas p inner join presenca_jogador pj on pj.id_presenca = p.id\r\n"
 					+ "inner join escalao_epoca ee on 	ee.id = p.id_equipa\r\n"
 					+ "inner join utilizadores u on 	u.id = p.utilizador_criacao\r\n"
 					+ "inner join jogador j on j.id = pj.id_jogador where 	ee.id =?\r\n"
 					+ "and  ((?=1 and ?=1) or  p.`data` between ? and ?) \r\n" + "union\r\n"
-					+ "select  p.id, p.data, p.hora, p.id_equipa , ee.nome as nomeequipa, p.datacriacao , p.utilizador_criacao , u.nome as nomeutilizador, ps.id_staff  as id_item, j.nome, ps.estado, ps.motivo, null as classificacao, 'S' as tipo \r\n"
+					+ "select  p.id, p.data, p.hora, p.id_equipa , ee.nome as nomeequipa, p.datacriacao , p.utilizador_criacao , u.nome as nomeutilizador, ps.id_staff  as id_item, j.nome, ps.estado, ps.motivo, null as classificacao, 0 as gr, 'S' as tipo \r\n"
 					+ "from presencas p inner join presenca_staff ps on ps.id_presenca = p.id\r\n"
 					+ "inner join escalao_epoca ee on 	ee.id = p.id_equipa\r\n"
 					+ "inner join utilizadores u on 	u.id = p.utilizador_criacao\r\n"
 					+ "inner join staff j on j.id = ps.id_staff where 	ee.id =? and j.id_jogador=0\r\n"
 					+ "and  ((?=1 and ?=1) or  p.`data` between ? and ?) \r\n" + "union\r\n"
-					+ "select  p.id, p.data, p.hora, p.id_equipa , ee.nome as nomeequipa, p.datacriacao , p.utilizador_criacao , u.nome as nomeutilizador, ps.id_staff  as id_item, j.nome, ps.estado, ps.motivo, null as classificacao, 'S' as tipo \r\n"
+					+ "select  p.id, p.data, p.hora, p.id_equipa , ee.nome as nomeequipa, p.datacriacao , p.utilizador_criacao , u.nome as nomeutilizador, ps.id_staff  as id_item, j.nome, ps.estado, ps.motivo, null as classificacao, 0 as gr, 'S' as tipo \r\n"
 					+ "from presencas p inner join presenca_staff ps on ps.id_presenca = p.id\r\n"
 					+ "inner join escalao_epoca ee on 	ee.id = p.id_equipa\r\n"
 					+ "inner join utilizadores u on 	u.id = p.utilizador_criacao\r\n"
@@ -129,7 +129,7 @@ public class PresencaHelper {
 					int classificacao = rs.getInt("classificacao");
 					Integer classificacaoObj = rs.wasNull() ? null : classificacao;
 					presencaData.addJogador(rs.getInt("id_item"), rs.getString("nome"), rs.getString("estado"),
-							rs.getString("motivo"), classificacaoObj);
+							rs.getString("motivo"), classificacaoObj).setGr(rs.getBoolean("gr"));
 				}
 
 				if (rs.getString("tipo").equals("S")) {
@@ -172,7 +172,7 @@ public class PresencaHelper {
 		int admin = parmIdUtilizador == null ? 1 : 0;
 		try (Connection conn = dbUtils.getConnection()) {
 			PreparedStatement ps = conn.prepareStatement("select p.id, p.data, p.hora, p.id_equipa, ee.nome as nomeequipa, "
-					+ "pj.id_jogador, j.nome, pj.estado, "
+					+ "pj.id_jogador, j.nome, j.guarda_redes, pj.estado, "
 					+ "case when (? = 1 or ue.id_escalao_epoca is not null) then coalesce(pj.motivo, '') else '' end as motivo, "
 					+ "(? = 1 or ue.id_escalao_epoca is not null) as propria "
 					+ "from escalao_epoca ea "
@@ -208,7 +208,7 @@ public class PresencaHelper {
 					}
 				}
 				presencaData.addJogador(rs.getInt("id_jogador"), rs.getString("nome"), rs.getString("estado"),
-						rs.getString("motivo"), null);
+						rs.getString("motivo"), null).setGr(rs.getBoolean("guarda_redes"));
 			}
 			juntaFisicos(conn, presencas);
 			for (PresencaData p : presencas) {
@@ -238,7 +238,7 @@ public class PresencaHelper {
 					.prepareStatement("select\r\n" + "	p.id,\r\n" + "	data,\r\n" + "	hora,\r\n" + "	id_equipa,\r\n"
 							+ "	ee.nome,\r\n" + "	datacriacao,\r\n" + "	utilizador_criacao,\r\n" + "	u.nome,\r\n"
 							+ "	pj.id_jogador,\r\n" + "	j.nome,\r\n" + "	pj.estado,\r\n" + "	pj.motivo,\r\n"
-							+ "	pj.classificacao\r\n"
+							+ "	pj.classificacao,\r\n" + "	j.guarda_redes\r\n"
 							+ "from\r\n" + "	presencas p\r\n" + "inner join presenca_jogador pj on\r\n"
 							+ "	pj.id_presenca = p.id\r\n" + "inner join escalao_epoca ee on\r\n"
 							+ "	ee.id = p.id_equipa\r\n" + "inner join utilizadores u on\r\n"
@@ -264,7 +264,7 @@ public class PresencaHelper {
 				int classificacao = rs.getInt("pj.classificacao");
 				Integer classificacaoObj = rs.wasNull() ? null : classificacao;
 				presencaData.addJogador(rs.getInt("pj.id_jogador"), rs.getString("j.nome"), rs.getString("pj.estado"),
-						rs.getString("pj.motivo"), classificacaoObj);
+						rs.getString("pj.motivo"), classificacaoObj).setGr(rs.getBoolean("j.guarda_redes"));
 			}
 
 			preparedStatement = conn

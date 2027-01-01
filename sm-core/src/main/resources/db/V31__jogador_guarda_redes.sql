@@ -1,0 +1,49 @@
+-- =====================================================================
+-- SM-CORE | Guarda-redes habitual na ficha do atleta (jogador)
+-- =====================================================================
+-- Alvo: MariaDB 11.8 (ADD COLUMN IF NOT EXISTS).
+-- Melhoria: atleta-guarda-redes (desenho
+-- .melhorias/atleta-guarda-redes/02-desenho.md, secção 3, tarefa D1).
+-- A ficha do atleta passa a dizer se ele é guarda-redes. Isso serve para
+-- pré-marcar o GR na convocatória e para mostrar "Nome (GR)" nas listas.
+-- O GR de cada jogo continua em jogo_jogador.gr (que esta versão não altera).
+--
+-- O que cria:
+--   jogador
+--     - coluna guarda_redes TINYINT(1) NOT NULL DEFAULT 0, no fim da tabela
+--       (1 = guarda-redes habitual). O tipo é igual ao de jogo_jogador.gr.
+--   Sem índice (nenhuma consulta filtra só por esta coluna), sem FK, sem CHECK.
+--
+-- Verificado no dump .claude/docs/schema-testes.sql (não na BD viva):
+--   jogador (InnoDB, utf8mb3) não tem coluna guarda_redes nem outra de
+--   posição; a última coluna é tenant_id. jogo_jogador.gr é tinyint(1)
+--   DEFAULT 0. Nenhuma V1-V30 altera jogador com ALTER TABLE.
+--
+-- Impacto nos dados existentes:
+--   Só acrescenta a coluna. Todos os atletas existentes ficam com 0 (não GR);
+--   o GR marca-se depois na ficha ou pela importação. Sem INSERT/UPDATE/DELETE.
+--   Coluna no fim com DEFAULT: instantânea em InnoDB (lock de metadados curto).
+--   O backend atual ignora-a (o único INSERT em jogador tem lista de colunas).
+--
+-- Idempotência: ADD COLUMN IF NOT EXISTS; correr duas vezes não dá erro.
+--   Se a coluna já existir com outra definição, é ignorada em silêncio (ver o
+--   diagnóstico). NÃO TESTADO: o agente não executa scripts.
+--
+-- Ordem de aplicação:
+--   ANTES do backend da melhoria (sem a coluna, a ficha, o plantel, a
+--   convocatória, as presenças e a importação dão erro). Primeiro no schema de
+--   testes, depois em produção. Pode ir sozinha: é inerte para o backend atual.
+--
+-- Reversão (manual, pelo dono, só DEPOIS de repor o backend anterior; perde
+-- os GR marcados nas fichas; jogo_jogador.gr fica como está):
+--   ALTER TABLE jogador DROP COLUMN guarda_redes;
+-- =====================================================================
+
+ALTER TABLE jogador
+  ADD COLUMN IF NOT EXISTS guarda_redes TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Guarda-redes habitual (1 = sim). O GR de cada jogo fica em jogo_jogador.gr';
+
+-- Diagnóstico (só leitura):
+-- SHOW COLUMNS FROM jogador LIKE 'guarda_redes';
+--   -- 1 linha: tinyint(1), NO, default 0
+-- SELECT COUNT(*) AS total, SUM(guarda_redes) AS gr FROM jogador;
+--   -- gr = 0 logo a seguir a aplicar

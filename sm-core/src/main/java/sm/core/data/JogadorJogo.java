@@ -453,4 +453,16 @@ public void setTempoJogoSegundos(int tempoJogoSegundos) {
 
 
         
+
+	// guarda-redes da ficha (so leitura: updateJogo ignora-o)
+	private Boolean guarda_redes;
+
+	public Boolean getGuarda_redes() {
+		return guarda_redes;
+	}
+
+	public void setGuarda_redes(Boolean guarda_redes) {
+		this.guarda_redes = guarda_redes;
+	}
+
 }

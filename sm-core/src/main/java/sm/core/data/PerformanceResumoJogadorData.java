@@ -206,4 +206,15 @@ public class PerformanceResumoJogadorData {
 		this.ultimasClassificacoes = ultimasClassificacoes;
 	}
 
+	// guarda-redes da ficha
+	private Boolean gr;
+
+	public Boolean getGr() {
+		return gr;
+	}
+
+	public void setGr(Boolean gr) {
+		this.gr = gr;
+	}
+
 }
