@@ -126,8 +126,11 @@ public class StaffHelper {
 						parmStaff.getTelemovel());
 			}
 
+			// o frontend antigo envia o texto "null"/"undefined" quando nao ha licenca (coluna decimal)
+			String licencaPedido = parmStaff.getLicenca() != null ? parmStaff.getLicenca().trim() : "";
+			parmStaff.setLicenca("null".equals(licencaPedido) || "undefined".equals(licencaPedido) ? "" : licencaPedido);
 			String licencaAtual = staffData.getLicenca() != null ? staffData.getLicenca() : "";
-			String licencaNova = parmStaff.getLicenca() != null ? parmStaff.getLicenca() : "";
+			String licencaNova = parmStaff.getLicenca();
 			if (!licencaAtual.equals(licencaNova)) {
 				registaHistoricoStaff(parmIdUtilizador, parmStaff.getId(), conn, "Licença",
 						licencaAtual, licencaNova);
