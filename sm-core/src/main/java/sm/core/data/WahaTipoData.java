@@ -19,6 +19,7 @@ public class WahaTipoData {
 	private Map<String, String> exemplos;
 	private Boolean staffTreinadores;
 	private Boolean staffAdmins;
+	private List<Integer> escaloesTreinadores;
 	private Integer idSessao;
 	private String sessaoNumero;
 	private String sessaoEstado;
@@ -163,5 +164,14 @@ public class WahaTipoData {
 
 	public void setDataAlteracao(String dataAlteracao) {
 		this.dataAlteracao = dataAlteracao;
+	}
+
+	/** So tipos de staff; vazio = todas as equipas (desenho whatsapp-waha-equipas-treinadores B3). */
+	public List<Integer> getEscaloesTreinadores() {
+		return escaloesTreinadores;
+	}
+
+	public void setEscaloesTreinadores(List<Integer> escaloesTreinadores) {
+		this.escaloesTreinadores = escaloesTreinadores;
 	}
 }

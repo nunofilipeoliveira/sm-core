@@ -739,10 +739,17 @@ public class IndisponibilidadeHelper {
 		// WAHA (B6): treinadores como no sino; ADMIN do clube com todas as equipas do evento, mesmo sem treinador
 		try { // o WhatsApp nunca desfaz a indisponibilidade (R10)
 			Map<Integer, String> nomesEquipas = nomesEquipas(conn, tenant, equipas);
+			// equipas dos treinadores (whatsapp-waha-equipas-treinadores B6): so as escolhidas; sem nenhuma, nao recebe
+			Set<Integer> permitidas = wahaNotificacaoHelper.equipasTreinadores(conn, tenant, parmTipo, equipas);
 			Map<Integer, Map<String, String>> porTreinador = new LinkedHashMap<>();
 			for (Map.Entry<Integer, Set<Integer>> d : porDestinatario.entrySet()) {
-				int[] c = contagem(parmEfeitos, d.getValue(), treinosAtivos, jogosAutomaticos);
-				porTreinador.put(d.getKey(), valoresWaha(cancelar, nomesEquipas, d.getValue(), c, true));
+				Set<Integer> minhas = new LinkedHashSet<>(d.getValue());
+				minhas.retainAll(permitidas);
+				if (minhas.isEmpty()) {
+					continue;
+				}
+				int[] c = contagem(parmEfeitos, minhas, treinosAtivos, jogosAutomaticos);
+				porTreinador.put(d.getKey(), valoresWaha(cancelar, nomesEquipas, minhas, c, true));
 			}
 			Map<String, String> todas = valoresWaha(cancelar, nomesEquipas, equipas,
 					contagem(parmEfeitos, equipas, treinosAtivos, jogosAutomaticos), false);

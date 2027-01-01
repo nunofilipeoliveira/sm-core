@@ -15,6 +15,7 @@ public class WahaNotificacoesData {
 	private int adminsSemNumero;
 	private String clube;
 	private String link;
+	private List<WahaEscalaoData> escaloes = new ArrayList<>();
 
 	public WahaNotificacoesData() {
 	}
@@ -73,5 +74,13 @@ public class WahaNotificacoesData {
 
 	public void setLink(String link) {
 		this.link = link;
+	}
+
+	public List<WahaEscalaoData> getEscaloes() {
+		return escaloes;
+	}
+
+	public void setEscaloes(List<WahaEscalaoData> escaloes) {
+		this.escaloes = escaloes;
 	}
 }

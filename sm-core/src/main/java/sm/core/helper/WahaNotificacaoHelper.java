@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,6 +43,7 @@ import sm.core.data.PedidoWahaReenvioData;
 import sm.core.data.PedidoWahaTipoData;
 import sm.core.data.WahaConfigData;
 import sm.core.data.WahaEnvioData;
+import sm.core.data.WahaEscalaoData;
 import sm.core.data.WahaNotificacoesData;
 import sm.core.data.WahaTipoData;
 import sm.core.security.ConflitoException;
@@ -286,6 +288,123 @@ public class WahaNotificacaoHelper {
 			}
 		}
 		return new ConfigTipo(omissao(parmTipo), null, null, true, true);
+	}
+
+	// ==================== b2) equipas dos treinadores (desenho whatsapp-waha-equipas-treinadores B4) ====================
+
+	private static final int MAX_ESCALOES = 100;
+
+	/** Escaloes escolhidos para os treinadores no tipo; vazio = todos. */
+	private static Set<Integer> escaloesTreinadores(Connection conn, int parmTenant, String parmTipo) throws SQLException {
+		Set<Integer> escolha = new HashSet<>();
+		try (PreparedStatement ps = conn.prepareStatement("select x.id_escalao from waha_tipo_escalao x inner join "
+				+ "waha_tipo t on t.id = x.id_tipo where t.tenant_id = ? and t.tipo = ?")) {
+			ps.setInt(1, parmTenant);
+			ps.setString(2, parmTipo);
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					escolha.add(rs.getInt(1));
+				}
+			}
+		}
+		return escolha;
+	}
+
+	/** Das equipas (escalao_epoca.id, ja do tenant), as que os treinadores podem receber neste tipo. Lanca no erro. */
+	public Set<Integer> equipasTreinadores(Connection conn, int parmTenant, String parmTipo, Collection<Integer> parmEquipas)
+			throws SQLException {
+		if (parmEquipas.isEmpty()) {
+			return new LinkedHashSet<>();
+		}
+		Set<Integer> escolha = escaloesTreinadores(conn, parmTenant, parmTipo);
+		if (escolha.isEmpty()) {
+			return new LinkedHashSet<>(parmEquipas);
+		}
+		List<Integer> ids = new ArrayList<>(new LinkedHashSet<>(parmEquipas));
+		Map<Integer, Integer> escalaoPorEquipa = new HashMap<>();
+		try (PreparedStatement ps = conn.prepareStatement(
+				"select ee.id, ee.id_escalao from escalao_epoca ee where ee.id in (" + marcadores(ids.size()) + ")")) {
+			for (int i = 0; i < ids.size(); i++) {
+				ps.setInt(i + 1, ids.get(i));
+			}
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					escalaoPorEquipa.put(rs.getInt(1), inteiro(rs, "id_escalao"));
+				}
+			}
+		}
+		return filtraEquipas(parmEquipas, escolha, escalaoPorEquipa);
+	}
+
+	/** Puro: escolha vazia = todas; senao so as equipas cujo escalao esta escolhido (sem escalao fica de fora). */
+	static Set<Integer> filtraEquipas(Collection<Integer> parmEquipas, Set<Integer> parmEscolha,
+			Map<Integer, Integer> parmEscalaoPorEquipa) {
+		Set<Integer> permitidas = new LinkedHashSet<>();
+		for (Integer e : parmEquipas) {
+			Integer escalao = parmEscalaoPorEquipa.get(e);
+			if (parmEscolha.isEmpty() || (escalao != null && parmEscolha.contains(escalao))) {
+				permitidas.add(e);
+			}
+		}
+		return permitidas;
+	}
+
+	/** Puro: sem duplicados, sem nulos e no maximo 100. */
+	static List<Integer> escolhaValida(List<Integer> parmEscolha) {
+		if (parmEscolha.stream().anyMatch(java.util.Objects::isNull)) { // List.of().contains(null) lanca NPE
+			throw new PedidoInvalidoException("Equipa inválida.");
+		}
+		List<Integer> escolha = new ArrayList<>(new LinkedHashSet<>(parmEscolha));
+		if (escolha.size() > MAX_ESCALOES) {
+			throw new PedidoInvalidoException("Demasiadas equipas.");
+		}
+		return escolha;
+	}
+
+	/** T1: escaloes com equipa na epoca ativa (ativo) e os gravados sem equipa ativa, por nome. */
+	private static List<WahaEscalaoData> escaloes(Connection conn, int parmTenant) throws SQLException {
+		// duas equipas do mesmo escalao na epoca: uma so caixa com os dois nomes (limitacao aceite, §9)
+		Map<Integer, Set<String>> nomes = new LinkedHashMap<>();
+		try (PreparedStatement ps = conn.prepareStatement("select ee.id_escalao, coalesce(nullif(ee.nome, ''), es.nome) "
+				+ "nome from escalao_epoca ee inner join epoca e on e.id = ee.id_epoca left join escalao es on es.id = "
+				+ "ee.id_escalao where e.tenant_id = ? and e.estado = '1' and ee.id_escalao is not null")) { // ordem feita em Java
+			ps.setInt(1, parmTenant);
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					Set<String> n = nomes.computeIfAbsent(rs.getInt("id_escalao"), k -> new LinkedHashSet<>());
+					if (rs.getString("nome") != null) {
+						n.add(rs.getString("nome"));
+					}
+				}
+			}
+		}
+		Map<Integer, WahaEscalaoData> porId = new LinkedHashMap<>();
+		for (Map.Entry<Integer, Set<String>> n : nomes.entrySet()) {
+			WahaEscalaoData d = new WahaEscalaoData();
+			d.setIdEscalao(n.getKey());
+			d.setNome(String.join(", ", n.getValue()));
+			d.setAtivo(true);
+			porId.put(d.getIdEscalao(), d);
+		}
+		try (PreparedStatement ps = conn.prepareStatement("select distinct x.id_escalao, es.nome from waha_tipo_escalao x "
+				+ "inner join waha_tipo t on t.id = x.id_tipo left join escalao es on es.id = x.id_escalao "
+				+ "where t.tenant_id = ?")) {
+			ps.setInt(1, parmTenant);
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					if (!porId.containsKey(rs.getInt("id_escalao"))) {
+						WahaEscalaoData d = new WahaEscalaoData();
+						d.setIdEscalao(rs.getInt("id_escalao"));
+						d.setNome(rs.getString("nome") == null ? "" : rs.getString("nome"));
+						d.setAtivo(false);
+						porId.put(d.getIdEscalao(), d);
+					}
+				}
+			}
+		}
+		List<WahaEscalaoData> lista = new ArrayList<>(porId.values());
+		lista.sort(java.util.Comparator.comparing(WahaEscalaoData::getNome, String.CASE_INSENSITIVE_ORDER));
+		return lista;
 	}
 
 	// ==================== c) processar um evento (thread waha-eventos) ====================
@@ -736,6 +855,7 @@ public class WahaNotificacaoHelper {
 			WahaNotificacoesData d = new WahaNotificacoesData();
 			d.setConfig(leConfig(conn, parmTenant));
 			d.setTipos(tipos(conn, parmTenant, null));
+			d.setEscaloes(escaloes(conn, parmTenant));
 			try (PreparedStatement ps = conn.prepareStatement(
 					"select 1 from whatsapp_destinatario where tenant_id = ? limit 1")) {
 				ps.setInt(1, parmTenant);
@@ -820,6 +940,16 @@ public class WahaNotificacaoHelper {
 				}
 			}
 		}
+		Map<String, List<Integer>> escolhas = new HashMap<>();
+		try (PreparedStatement ps = conn.prepareStatement("select t.tipo, x.id_escalao from waha_tipo_escalao x inner join "
+				+ "waha_tipo t on t.id = x.id_tipo where t.tenant_id = ? order by x.id_escalao")) {
+			ps.setInt(1, parmTenant);
+			try (ResultSet rs = ps.executeQuery()) {
+				while (rs.next()) {
+					escolhas.computeIfAbsent(rs.getString("tipo"), k -> new ArrayList<>()).add(rs.getInt("id_escalao"));
+				}
+			}
+		}
 		List<WahaTipoData> lista = new ArrayList<>();
 		for (WahaFormato.Tipo t : WahaFormato.TIPOS) {
 			if (parmSo != null && !parmSo.equals(t.codigo())) {
@@ -842,6 +972,9 @@ public class WahaNotificacaoHelper {
 			if (!WahaFormato.staff(t)) {
 				d.setStaffTreinadores(null);
 				d.setStaffAdmins(null);
+				d.setEscaloesTreinadores(null);
+			} else {
+				d.setEscaloesTreinadores(escolhas.getOrDefault(t.codigo(), new ArrayList<>()));
 			}
 			lista.add(d);
 		}
@@ -900,21 +1033,89 @@ public class WahaNotificacaoHelper {
 					throw new PedidoInvalidoException("Escolha pelo menos um grupo de destinatários.");
 				}
 			}
-			try (PreparedStatement ps = conn.prepareStatement("insert into waha_tipo (tenant_id, tipo, canal, modelo, "
-					+ "id_sessao, staff_treinadores, staff_admins, data_alteracao, id_utilizador_alteracao) "
-					+ "values (?, ?, ?, ?, ?, ?, ?, now(), ?) on duplicate key update canal = values(canal), "
-					+ "modelo = values(modelo), id_sessao = values(id_sessao), staff_treinadores = "
-					+ "values(staff_treinadores), staff_admins = values(staff_admins), data_alteracao = now(), "
-					+ "id_utilizador_alteracao = values(id_utilizador_alteracao)")) {
-				ps.setInt(1, tenant);
-				ps.setString(2, tipo.codigo());
-				ps.setString(3, canal);
-				ps.setString(4, modelo);
-				setInteger(ps, 5, parmPedido.getIdSessao());
-				ps.setString(6, treinadores ? "1" : "0");
-				ps.setString(7, admins ? "1" : "0");
-				ps.setInt(8, parmIdentidade.getIdUtilizador());
-				ps.executeUpdate();
+			// escaloesTreinadores ausente (ou fora dos tipos de staff) = nao mexe; [] = todas; validado antes de escrever
+			List<Integer> escolha = staff && parmPedido.getEscaloesTreinadores() != null
+					? escolhaValida(parmPedido.getEscaloesTreinadores()) : null;
+			if (escolha != null && !escolha.isEmpty()) {
+				Set<Integer> doTenant = new HashSet<>();
+				try (PreparedStatement ps = conn.prepareStatement("select distinct ee.id_escalao from escalao_epoca ee "
+						+ "inner join epoca e on e.id = ee.id_epoca where e.tenant_id = ? and ee.id_escalao in ("
+						+ marcadores(escolha.size()) + ") "
+						// ja gravados neste tipo continuam validos (equipa apagada): senao nao se grava mais nada do tipo
+						+ "union select wte.id_escalao from waha_tipo_escalao wte inner join waha_tipo wt on wt.id = "
+						+ "wte.id_tipo where wt.tenant_id = ? and wt.tipo = ? and wte.id_escalao in ("
+						+ marcadores(escolha.size()) + ")")) {
+					int n = escolha.size();
+					ps.setInt(1, tenant);
+					ps.setInt(n + 2, tenant);
+					ps.setString(n + 3, tipo.codigo());
+					for (int i = 0; i < n; i++) {
+						ps.setInt(i + 2, escolha.get(i));
+						ps.setInt(i + n + 4, escolha.get(i));
+					}
+					try (ResultSet rs = ps.executeQuery()) {
+						while (rs.next()) {
+							doTenant.add(rs.getInt(1));
+						}
+					}
+				}
+				if (doTenant.size() != escolha.size()) {
+					throw new PedidoInvalidoException("Equipa inválida.");
+				}
+			}
+			conn.setAutoCommit(false);
+			try {
+				try (PreparedStatement ps = conn.prepareStatement("insert into waha_tipo (tenant_id, tipo, canal, modelo, "
+						+ "id_sessao, staff_treinadores, staff_admins, data_alteracao, id_utilizador_alteracao) "
+						+ "values (?, ?, ?, ?, ?, ?, ?, now(), ?) on duplicate key update canal = values(canal), "
+						+ "modelo = values(modelo), id_sessao = values(id_sessao), staff_treinadores = "
+						+ "values(staff_treinadores), staff_admins = values(staff_admins), data_alteracao = now(), "
+						+ "id_utilizador_alteracao = values(id_utilizador_alteracao)")) {
+					ps.setInt(1, tenant);
+					ps.setString(2, tipo.codigo());
+					ps.setString(3, canal);
+					ps.setString(4, modelo);
+					setInteger(ps, 5, parmPedido.getIdSessao());
+					ps.setString(6, treinadores ? "1" : "0");
+					ps.setString(7, admins ? "1" : "0");
+					ps.setInt(8, parmIdentidade.getIdUtilizador());
+					ps.executeUpdate();
+				}
+				if (escolha != null) {
+					int idTipo;
+					try (PreparedStatement ps = conn.prepareStatement(
+							"select id from waha_tipo where tenant_id = ? and tipo = ?")) {
+						ps.setInt(1, tenant);
+						ps.setString(2, tipo.codigo());
+						try (ResultSet rs = ps.executeQuery()) {
+							if (!rs.next()) {
+								throw new SQLException("waha_tipo sem linha depois do upsert");
+							}
+							idTipo = rs.getInt(1);
+						}
+					}
+					try (PreparedStatement ps = conn.prepareStatement("delete from waha_tipo_escalao where id_tipo = ?")) {
+						ps.setInt(1, idTipo);
+						ps.executeUpdate();
+					}
+					if (!escolha.isEmpty()) {
+						try (PreparedStatement ps = conn.prepareStatement(
+								"insert into waha_tipo_escalao (id_tipo, id_escalao) values (?, ?)")) {
+							for (Integer e : escolha) {
+								ps.setInt(1, idTipo);
+								ps.setInt(2, e);
+								ps.addBatch();
+							}
+							ps.executeBatch();
+						}
+					}
+				}
+				conn.commit();
+			} catch (SQLException | RuntimeException e) {
+				conn.rollback();
+				throw e;
+			} finally {
+				conn.setAutoCommit(true);
 			}
 			return tipos(conn, tenant, tipo.codigo()).get(0);
 		} catch (SQLException e) {
@@ -1127,5 +1328,48 @@ public class WahaNotificacaoHelper {
 	private static IllegalStateException erroBD(String parmMetodo, SQLException e) {
 		log.error("WahaNotificacao | " + parmMetodo + " | Erro: " + e.getMessage(), e);
 		return new IllegalStateException("Erro de base de dados.", e);
+	}
+
+	/** Self-check do filtro por escalao, sem BD: {@code java -cp "target/classes;<dependencias>" sm.core.helper.WahaNotificacaoHelper}. */
+	public static void main(String[] args) {
+		Map<Integer, Integer> escalao = new HashMap<>();
+		escalao.put(10, 1); // E1 -> X
+		escalao.put(20, 2); // E2 -> Y
+		escalao.put(30, null); // equipa sem escalao
+		List<Integer> equipas = List.of(10, 20, 30);
+		confirma(filtraEquipas(equipas, Set.of(), escalao).equals(Set.of(10, 20, 30)), "vazio = todas");
+		confirma(filtraEquipas(equipas, Set.of(2), escalao).equals(Set.of(20)), "so Y");
+		confirma(filtraEquipas(equipas, Set.of(1, 2), escalao).equals(Set.of(10, 20)), "sem escalao fica de fora");
+		confirma(filtraEquipas(List.of(10), Set.of(2), escalao).isEmpty(), "nenhuma sobra");
+		confirma(filtraEquipas(List.of(99), Set.of(1), escalao).isEmpty(), "equipa desconhecida");
+		confirma(filtraEquipas(List.of(), Set.of(1), escalao).isEmpty(), "sem equipas");
+		confirma(escolhaValida(List.of(3, 5, 3)).equals(List.of(3, 5)), "sem duplicados");
+		confirma(escolhaValida(List.of()).isEmpty(), "lista vazia");
+		List<Integer> comNulo = new ArrayList<>(List.of(3));
+		comNulo.add(null);
+		confirma(lanca(() -> escolhaValida(comNulo)), "nulo rejeitado");
+		List<Integer> cem = new ArrayList<>();
+		for (int i = 1; i <= 101; i++) {
+			cem.add(i);
+		}
+		confirma(lanca(() -> escolhaValida(cem)), "mais de 100");
+		cem.remove(0);
+		confirma(escolhaValida(cem).size() == 100, "100 aceites");
+		System.out.println("WahaNotificacaoHelper self-check OK");
+	}
+
+	private static boolean lanca(Runnable parmAcao) {
+		try {
+			parmAcao.run();
+			return false;
+		} catch (PedidoInvalidoException e) {
+			return true;
+		}
+	}
+
+	private static void confirma(boolean parmCondicao, String parmCaso) {
+		if (!parmCondicao) {
+			throw new IllegalStateException("self-check falhou: " + parmCaso);
+		}
 	}
 }

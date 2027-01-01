@@ -202,8 +202,9 @@ public class WahaWS {
 		}
 		WahaTipoData resultado = wahaNotificacaoHelper.gravaTipo(identidade, parmPedido);
 		log.info("WahaWS | setWahaTipo | tenant:{} utilizador:{} tipo:{} canal:{} sessao:{} treinadores:{} admins:{} "
-				+ "tamanhoModelo:{}", identidade.getTenantId(), identidade.getIdUtilizador(), resultado.getTipo(),
+				+ "equipas:{} tamanhoModelo:{}", identidade.getTenantId(), identidade.getIdUtilizador(), resultado.getTipo(),
 				resultado.getCanal(), resultado.getIdSessao(), resultado.getStaffTreinadores(), resultado.getStaffAdmins(),
+				resultado.getEscaloesTreinadores() == null ? null : resultado.getEscaloesTreinadores().size(),
 				WahaFormato.tamanho(resultado.getModelo()));
 		return json(resultado, "setWahaTipo");
 	}

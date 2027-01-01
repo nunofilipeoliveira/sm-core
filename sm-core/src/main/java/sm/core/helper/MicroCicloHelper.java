@@ -3168,12 +3168,15 @@ public class MicroCicloHelper {
 		int tenant = parmIdentidade.getTenantId();
 		int autor = parmIdentidade.getIdUtilizador();
 		try { // o WhatsApp nunca desfaz a gravacao (R10)
+			// equipas dos treinadores (whatsapp-waha-equipas-treinadores B5): fora da escolha, so os ADMIN
+			boolean treinadores = wahaNotificacaoHelper.equipasTreinadores(conn, tenant, parmTipo,
+					List.of(t.d.getIdEquipa())).contains(t.d.getIdEquipa());
 			wahaNotificacaoHelper.registaStaff(tenant, parmTipo, t.d.getId(), "Treino " + t.d.getNomeEquipa() + " "
 					+ dia(t.d.getData()) + " " + t.d.getHoraInicio(), autor,
 					WahaNotificacaoHelper.valores("atleta", parmAtleta, "equipa", t.d.getNomeEquipa(), "data",
 							dia(t.d.getData()), "hora", t.d.getHoraInicio()),
-					WahaNotificacaoHelper.contas(notificacaoHelper.destinatariosEquipa(conn, t.d.getIdEquipa(), tenant),
-							autor),
+					treinadores ? WahaNotificacaoHelper.contas(notificacaoHelper.destinatariosEquipa(conn,
+							t.d.getIdEquipa(), tenant), autor) : Map.of(),
 					WahaNotificacaoHelper.contas(notificacaoHelper.destinatariosAdmin(conn, tenant), autor));
 		} catch (SQLException | RuntimeException e) {
 			log.warn("MicroCicloHelper | avisaStaffWaha | tenant:{} tipo:{} WhatsApp nao agendado: {}", tenant, parmTipo,
